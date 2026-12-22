@@ -1,0 +1,310 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Alexey Sedoykin
+ * SPDX-License-Identifier: MIT
+ */
+
+"use strict";
+
+const $ = id => document.getElementById(id);
+const selected = new Set();
+let tabId;
+let rows = [];
+let lastId;
+let mode = "select";
+let queue = [];
+let stopping = false;
+let batchId = null;
+
+function status(text, warning = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("warning", warning);
+}
+
+function showReport(report) {
+  const box = $("trace");
+  box.hidden = !report;
+  if (!report) return;
+  const state = {
+    running: "in progress", stopped: "stopped",
+    done: report.preview ? "command found" : "chat removed from the list"
+  }[report.state];
+  box.textContent = (report.preview ? "Menu check" : "Last chat") +
+    " · " + report.steps.concat(state).join(" → ");
+}
+
+browser.runtime?.onMessage.addListener((message, sender) => {
+  if (sender.tab?.id === tabId && message.channel === "google-ai-mode-helper-stage") showReport(message.report);
+});
+
+function filtered() {
+  const query = $("filter").value.trim().toLowerCase();
+  return rows.filter(item => item.title.toLowerCase().includes(query));
+}
+
+function counters() {
+  const matches = filtered();
+  const plain = matches.filter(t => !t.pinned);
+  const count = plain.filter(t => selected.has(t.id)).length;
+  $("all").disabled = !plain.length;
+  $("all").checked = !!count && count === plain.length;
+  $("all").indeterminate = count > 0 && count < plain.length;
+  $("count").textContent = "All unpinned chats (" + plain.length + ")";
+  $("preview").hidden = mode !== "select" || selected.size !== 1;
+  $("review").textContent = "Delete (" + selected.size + ")";
+  $("review").disabled = $("clear").disabled = !selected.size;
+}
+
+function render() {
+  const select = mode === "select";
+  const review = mode === "review";
+  const busy = mode === "load" || mode === "delete";
+  $("refresh").disabled = !select;
+  $("preview").hidden = true;
+  $("tools").hidden = !select;
+  $("load").disabled = !rows.length;
+  $("clear").hidden = $("review").hidden = !select;
+  $("back").hidden = $("confirm").hidden = !review;
+  $("stop").hidden = !busy;
+  $("stop").disabled = stopping;
+  $("progress").hidden = mode !== "delete";
+  $("list").hidden = !select && !review;
+  $("confirm").textContent = "Delete permanently (" + queue.length + ")";
+  const list = $("list");
+  list.replaceChildren();
+  if (!select && !review) return;
+  const shown = review ? queue : filtered();
+  for (const thread of shown) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = selected.has(thread.id);
+    box.disabled = review;
+    const title = document.createElement("span");
+    title.textContent = thread.title;
+    title.title = thread.title;
+    title.dir = "auto";
+    label.append(box, title);
+    if (thread.pinned) {
+      const pin = document.createElement("em");
+      pin.textContent = "Pinned";
+      label.append(pin);
+    }
+    box.addEventListener("click", event => {
+      if (mode !== "select") return;
+      const start = shown.findIndex(t => t.id === lastId);
+      const end = shown.indexOf(thread);
+      const range = event.shiftKey && start >= 0;
+      const batch = range ? shown.slice(Math.min(start, end), Math.max(start, end) + 1) : [thread];
+      for (const t of batch) {
+        if (range && t.pinned && t !== thread) continue;
+        if (box.checked) selected.add(t.id);
+        else selected.delete(t.id);
+      }
+      lastId = thread.id;
+      if (range) {
+        const boxes = list.querySelectorAll("input");
+        shown.forEach((t, i) => { boxes[i].checked = selected.has(t.id); });
+      }
+      counters();
+      status("");
+    });
+    list.append(label);
+  }
+  counters();
+}
+
+async function request(op, data = {}) {
+  let response;
+  try {
+    response = await browser.tabs.sendMessage(tabId, { channel: "google-ai-mode-helper-v1", op, ...data },
+      { frameId: 0 });
+  } catch {
+    throw new Error("Lost connection to the page. Reopen the popup to check progress.");
+  }
+  if (response?.report || op === "scan" || op === "load") showReport(response?.report);
+  if (!response) throw new Error("Reload the Google AI Mode tab.");
+  if (response.error && !response.batch) throw new Error(response.error);
+  return response;
+}
+
+function resultText(job) {
+  if (job.kind === "load") {
+    return job.error || (job.stopping ? "Stopped. " : "") + "Chats available — " + job.done +
+      (job.limited ? ". Click Load all again to continue." : ".");
+  }
+  const count = "Removed from the list — " + job.done;
+  if (job.error) return count + ". " + job.error;
+  return (job.done < job.total ? "Stopped. " : "") + count + " of " + job.total + ".";
+}
+
+async function stopBatch() {
+  if (batchId === null) return;
+  try {
+    await request("stop", { id: batchId });
+  } catch (error) {
+    stopping = false;
+    $("stop").disabled = false;
+    status(error.message, true);
+  }
+}
+
+// Reopen the popup without sending the deletion request again.
+async function monitor(job) {
+  mode = job.kind;
+  batchId = job.id;
+  stopping = stopping || job.stopping;
+  if (stopping && !job.stopping) await stopBatch();
+  render();
+  while (job.running) {
+    $("progress").max = job.total || 1;
+    $("progress").value = job.done;
+    $("stop").disabled = stopping || job.stopping;
+    const count = job.kind === "load" ? "Chats loaded — " + job.done :
+      "Chat " + (job.done + 1) + " of " + job.total;
+    status(stopping || job.stopping ? "Stopping after the current operation…" :
+      count + ". You can close the popup.");
+    await new Promise(resolve => setTimeout(resolve, AIM_CONFIG.ms.progress));
+    job = (await request("report")).batch;
+    if (!job || job.id !== batchId) throw new Error("The queue changed. Refresh the list.");
+  }
+  return request("scan");
+}
+
+function displayScan(response) {
+  update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
+  if (response.batch) {
+    const job = response.batch;
+    status(resultText(job) + (response.error ? " " + response.error : ""), !!(job.error || response.error));
+  } else {
+    status(rows.length ? "" : "No chats found. Make sure the history panel is open.");
+  }
+}
+
+function finishMonitoring() {
+  batchId = null;
+  stopping = false;
+  mode = "select";
+  render();
+}
+
+function update(next, keepSelection = false) {
+  const old = new Map(rows.map(t => [t.id, t]));
+  const keep = keepSelection ? next.filter(t => {
+    const prior = old.get(t.id);
+    return selected.has(t.id) && prior?.title === t.title && prior.pinned === t.pinned;
+  }) : [];
+  rows = next;
+  selected.clear();
+  for (const t of keep) selected.add(t.id);
+  lastId = undefined;
+}
+
+async function refresh() {
+  mode = "scan";
+  render();
+  status("Reading chat history…");
+  try {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (!isAimURL(tab?.url)) throw new Error("Open the history panel in Google AI Mode.");
+    tabId = tab.id;
+    await browser.scripting.executeScript({
+      target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
+    });
+    const response = await request("scan");
+    $("filter").value = "";
+    displayScan(response.batch?.running ? await monitor(response.batch) : response);
+  } catch (error) {
+    update([]);
+    status(error.message, true);
+  } finally {
+    finishMonitoring();
+  }
+}
+
+async function start(kind) {
+  const deleting = kind === "delete";
+  if (deleting ? mode !== "review" || !queue.length : mode !== "select") return;
+  mode = kind;
+  stopping = false;
+  $("progress").max = queue.length || 1;
+  $("progress").value = 0;
+  render();
+  status(deleting ? "Sending the selection to the Google tab…" : "Loading chat history…");
+  try {
+    const { batch } = deleting ? await request("start", { threads: queue }) : await request("load");
+    if (!batch) throw new Error("Could not start the queue.");
+    displayScan(await monitor(batch));
+  } catch (error) {
+    update([]);
+    status(error.message, true);
+  } finally {
+    queue = [];
+    finishMonitoring();
+  }
+}
+
+$("preview").onclick = async () => {
+  if (mode !== "select" || selected.size !== 1) return;
+  const thread = rows.find(t => selected.has(t.id));
+  if (!thread) return;
+  mode = "preview";
+  render();
+  status("Checking the selected chat’s menu…");
+  try {
+    const result = await request("preview", { thread });
+    if (!result.menuReady) throw new Error("Could not check the menu.");
+    status("Delete command found. The chat is still in your history. Close the Google menu before deleting.");
+  } catch (error) {
+    status("Menu check failed. No chat was deleted. " + error.message, true);
+  } finally {
+    mode = "select";
+    render();
+  }
+};
+$("refresh").onclick = refresh;
+$("load").onclick = () => start("load");
+$("filter").oninput = () => {
+  lastId = undefined;
+  status(rows.length && !filtered().length ? "No matching chats." : "");
+  render();
+};
+$("all").onchange = () => {
+  for (const t of filtered()) {
+    if (t.pinned) continue;
+    if ($("all").checked) selected.add(t.id);
+    else selected.delete(t.id);
+  }
+  lastId = undefined;
+  status("");
+  render();
+};
+$("clear").onclick = () => {
+  selected.clear();
+  lastId = undefined;
+  render();
+};
+$("review").onclick = () => {
+  if (!selected.size || mode !== "select") return;
+  queue = rows.filter(t => selected.has(t.id));
+  mode = "review";
+  const pins = queue.filter(t => t.pinned).length;
+  status((pins ? "Pinned chats selected — " + pins + ". " : "") +
+    "You cannot undo deletion. Once you confirm, deletion continues even if you close the popup.", true);
+  render();
+  $("list").scrollTop = 0;
+  $("back").focus();
+};
+$("back").onclick = () => {
+  queue = [];
+  mode = "select";
+  status("");
+  render();
+};
+$("confirm").onclick = () => start("delete");
+$("stop").onclick = () => {
+  stopping = true;
+  $("stop").disabled = true;
+  status("Stopping after the current operation…");
+  return stopBatch();
+};
+refresh();

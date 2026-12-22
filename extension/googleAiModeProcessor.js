@@ -1,0 +1,464 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Alexey Sedoykin
+ * SPDX-License-Identifier: MIT
+ */
+
+(() => {
+  "use strict";
+  if (globalThis.googleAiModeHelperInstalled || !isAimURL(location.href)) return;
+  const c = AIM_CONFIG;
+  const attr = c.attributes;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const all = (root, selector) => [...root.querySelectorAll(selector)];
+  const norm = text => (text || "").replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const fail = message => { throw new Error(message); };
+  const changed = "The history changed. Refresh the list and check your selection.";
+  const ambiguous = "Multiple elements match. Check the page.";
+  const rendered = el => el && el.isConnected &&
+    el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
+  const visible = el => rendered(el) && !el.closest(c.hidden);
+  const ready = el => visible(el) && !el.closest(c.disabled);
+
+  function only(nodes) {
+    if (nodes.length > 1) fail(ambiguous);
+    return nodes[0];
+  }
+
+  // Two nested elements can match the same panel or menu.
+  function innermost(nodes) {
+    return nodes.filter(a => !nodes.some(b => a !== b && a.contains(b)));
+  }
+
+  function findPanel() {
+    if (!isAimURL(location.href)) fail("Open Google AI Mode.");
+    return only(innermost(all(document, c.panel).filter(visible)));
+  }
+
+  function panel() {
+    return findPanel() || fail("Open the Google AI Mode history panel and refresh the list.");
+  }
+
+  function readRow(row) {
+    const thread = row.matches(c.thread) ? row : only(all(row, c.thread));
+    const id = thread?.getAttribute(attr.id)?.trim();
+    if (!id) return;
+    const heading = thread.querySelector(c.title)?.textContent?.trim();
+    const title = heading || (thread.innerText || thread.textContent || thread.getAttribute(attr.label) ||
+      row.innerText || "").trim().split("\n")[0].trim();
+    if (!title) return;
+    const pinned = row.matches(c.pin) || all(row, c.pin).some(el => !el.closest(c.pinExclude));
+    return { id, title, pinned, row, thread };
+  }
+
+  function scan(root) {
+    const rows = new Map();
+    for (const row of all(root, c.row)) {
+      if (!visible(row)) continue;
+      const entry = readRow(row);
+      if (!entry) continue;
+      if (rows.has(entry.id)) fail("Duplicate chat ID. Reload the page.");
+      rows.set(entry.id, entry);
+    }
+    return rows;
+  }
+
+  function selectedRow(root, id) {
+    const thread = only(all(root, c.thread).filter(el => el.getAttribute(attr.id)?.trim() === id));
+    const row = thread?.closest(c.row);
+    return row && root.contains(row) ? row : null;
+  }
+
+  function snapshot(root = panel()) {
+    return [...scan(root).values()].map(({ id, title, pinned }) => ({ id, title, pinned }));
+  }
+
+  function actionText(el) {
+    let text = norm(el.innerText || el.textContent);
+    // Icon text can be part of the button's textContent.
+    if (el.querySelector(c.icon) || el.querySelector(c.decorative)) {
+      const copy = el.cloneNode(true);
+      for (const icon of all(copy, c.decorative)) icon.remove();
+      for (const icon of all(copy, c.icon)) {
+        if (c.iconWords.includes(norm(icon.textContent))) icon.remove();
+      }
+      text = norm(copy.textContent);
+    }
+    return text;
+  }
+
+  // The accessible name can include the full title before or after the action.
+  function actionMatcher(labels, title) {
+    const names = new Set(labels.map(norm));
+    const blocked = new Set(c.blockedLabels.map(norm));
+    const fullTitle = norm(title);
+    function matchesTitle(label) {
+      if (!fullTitle || !label.includes(fullTitle)) return false;
+      const actions = [...names].filter(name => label.includes(name));
+      return c.titleLabels.some(pattern => {
+        const matches = name => norm(pattern.replace("{action}", name).replace("{title}", () => fullTitle)) === label;
+        return pattern.includes("{action}") ? actions.some(matches) : matches("");
+      });
+    }
+    return el => {
+      const text = actionText(el);
+      const label = norm(el.getAttribute(attr.label));
+      const short = names.has(text);
+      const withTitle = matchesTitle(label);
+      const denied = blocked.has(label) || blocked.has(text);
+      const enabled = ready(el);
+      const match = enabled && !denied && (
+        (short && (!label || names.has(label) || withTitle)) ||
+        (!text && names.has(label))
+      );
+      return { match, enabled, denied, short, withTitle, hasLabel: !!label };
+    };
+  }
+
+  function action(root, selector, inspect) {
+    const controls = all(root, selector).filter(el => !el.closest(c.row) && visible(el));
+    return only(innermost(controls).filter(el => inspect(el).match));
+  }
+
+  // DOM changes wake the check immediately. The timer also covers CSS transitions.
+  function waitForChange() {
+    return new Promise(resolve => {
+      const observer = new window.MutationObserver(finish);
+      const timer = setTimeout(finish, c.ms.poll);
+      function finish() {
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve();
+      }
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+    });
+  }
+
+  async function wait(check, timeout, message) {
+    let remaining = timeout;
+    const background = () => document.hidden && batch?.running && !batch.stopping;
+    for (;;) {
+      const result = check();
+      if (result) return result;
+      if (remaining <= 0) fail(typeof message === "function" ? message() : message);
+      const hidden = background();
+      const start = Date.now();
+      await waitForChange();
+      if (!hidden && !background()) {
+        // A sleep cycle can delay one poll beyond the full timeout.
+        remaining -= Math.max(1, Math.min(Date.now() - start, c.ms.poll * 3));
+      }
+    }
+  }
+
+  function press(control) {
+    if (!ready(control)) fail(changed);
+    control.click();
+  }
+
+  const dialogs = () => innermost(all(document, c.dialog).filter(visible));
+
+  function diagnostics(items, inspect) {
+    // Report match flags only. Accessible names can contain private chat titles.
+    return items.slice(0, 10).map((el, index) => {
+      const info = inspect(el);
+      const flags = [];
+      if (el.closest(c.deleteMarker)) flags.push("deleteButton");
+      if (!info.enabled) flags.push("unavailable");
+      if (info.denied) flags.push("blocked");
+      if (info.short) flags.push("text ✓");
+      if (info.withTitle) flags.push("title ✓");
+      if (info.hasLabel && !info.withTitle && !info.match) flags.push("aria ≠");
+      return (index + 1) + " " + (flags.join(", ") || "—");
+    }).join(" · ");
+  }
+
+  async function useChatMenu(row, check, inspect, report, preview) {
+    report("⋮ button");
+    row.scrollIntoView({ block: "nearest", behavior: "instant" });
+    const button = () => only(all(row, c.trigger)) || only(all(row, c.triggerFallback));
+    // Hover styles can hide an explicit menu trigger even when its row has focus.
+    const canOpen = el => el && !el.closest(c.hidden) && !el.closest(c.disabled) &&
+      (el.matches(c.trigger) || rendered(el));
+    if (!visible(button())) readRow(row)?.thread.focus({ preventScroll: true });
+    const trigger = await wait(() => {
+      check();
+      const el = button();
+      return canOpen(el) && el;
+    }, c.ms.trigger, "Could not find the chat menu button.");
+    trigger.focus({ preventScroll: true });
+    check();
+    if (button() !== trigger || !canOpen(trigger) || dialogs().length) fail(changed);
+
+    const previous = new Set(all(document, c.menu + ", " + c.directItem).filter(visible));
+    const controls = () => trigger.getAttribute(attr.controls);
+    const original = controls();
+    if (original && visible(document.getElementById(original))) fail("Close the open menu first.");
+    report("Chat menu");
+    trigger.click();
+
+    let items;
+    function locate() {
+      check(true);
+      if (!row.contains(trigger) || (original && controls() !== original)) fail(changed);
+      const id = controls();
+      const linked = id && document.getElementById(id);
+      const fresh = el => !previous.has(el) && visible(el);
+      const menu = linked || only(innermost(all(document, c.menu).filter(fresh)));
+      if (menu) {
+        if (!fresh(menu)) return;
+        if ((id && menu.id && menu.id !== id) || menu.contains(row) || menu.querySelector(c.thread)) fail(changed);
+        items = innermost(all(menu, c.menuItem).filter(fresh));
+      } else {
+        // Google can insert menu items without a menu container.
+        const roots = all(document, c.directItem).filter(el => fresh(el) && !el.closest(c.menu));
+        if (!roots.length) return;
+        items = innermost([...new Set(roots.flatMap(el => [el, ...all(el, c.menuItem)]))].filter(fresh));
+      }
+      const item = only(items.filter(el => inspect(el).match));
+      if (!item) return;
+      const owner = item.closest(c.row);
+      if ((owner && owner !== row && owner.querySelector(c.thread)) || item.closest(c.thread) ||
+          item.contains(trigger) || dialogs().some(dialog => !dialog.contains(item))) fail(changed);
+      return item;
+    }
+
+    const item = await wait(locate, c.ms.menu, () => items
+      ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items, inspect)
+      : "Google did not open a menu after the click on ⋮.");
+    await sleep(c.ms.menuReady);
+    if (locate() !== item) fail(changed);
+    if (preview) return;
+    report("Delete command");
+    const menuDialogs = new Set(dialogs());
+    press(item);
+    return menuDialogs;
+  }
+
+  function expandHistory() {
+    const button = only(all(document, c.expand).filter(el => {
+      if (!ready(el) || el.closest(c.row)) return false;
+      const id = el.getAttribute(attr.controls);
+      const target = id && document.getElementById(id);
+      return target && target.matches(c.panel) && !visible(target);
+    }));
+    if (!button) return false;
+    press(button);
+    return true;
+  }
+
+  async function processThread(expected, preview, report, job = null) {
+    const href = job ? job.href : location.href;
+    function context() {
+      if (job ? job.invalidated : document.hidden) fail(changed);
+      if (location.href !== href || !isAimURL(href)) fail(changed);
+    }
+
+    report("Find chat");
+    let expanded = false;
+    const { root, row } = await wait(() => {
+      context();
+      if (dialogs().length) fail("Close the Google dialog.");
+      const root = findPanel();
+      const row = root && selectedRow(root, expected.id);
+      if (visible(row)) return { root, row };
+      if (!expanded) expanded = expandHistory();
+    }, c.ms.panel, "The selected chat is unavailable. Expand the history panel and refresh the list.");
+
+    // A modal can hide the panel from assistive technology while the row stays on screen.
+    function check(overlay = false) {
+      context();
+      if (!root.isConnected || !root.matches(c.panel) || selectedRow(root, expected.id) !== row) fail(changed);
+      if (overlay ? !rendered(row) : !visible(row) || findPanel() !== root) fail(changed);
+      const current = readRow(row);
+      if (current?.id !== expected.id || current.title !== expected.title || current.pinned !== expected.pinned) fail(changed);
+    }
+
+    check();
+    const inspect = actionMatcher(c.deleteLabels, expected.title);
+    const menuDialogs = await useChatMenu(row, check, inspect, report, preview);
+    if (preview) return;
+
+    function removed() {
+      context();
+      if (row.isConnected || dialogs().length || !visible(root) || findPanel() !== root) return false;
+      return !all(root, c.thread).some(el => el.getAttribute(attr.id)?.trim() === expected.id);
+    }
+
+    let sawDialog = false;
+    function findConfirm() {
+      context();
+      const dialog = only(dialogs().filter(el => !menuDialogs.has(el)));
+      if (!dialog) return removed();
+      sawDialog = true;
+      check(true);
+      return action(dialog, c.confirm, inspect);
+    }
+    const confirm = await wait(findConfirm, c.ms.dialog, () => sawDialog
+      ? "The dialog is open, but the confirmation button is unavailable."
+      : "Google did not open a dialog. Could not verify chat removal.");
+    if (confirm !== true) {
+      report("Google confirmation");
+      // The button can appear before Google attaches its click handler.
+      await sleep(c.ms.confirmReady);
+      if (findConfirm() !== confirm) fail(changed);
+      press(confirm);
+    }
+    report("Verify removal");
+    await wait(removed, c.ms.removal,
+      "Could not verify chat removal. Check your history before trying again.");
+    // Google can restore the row if the deletion fails.
+    const deadline = Date.now() + c.ms.settle;
+    do {
+      await sleep(Math.min(c.ms.poll, Math.max(0, deadline - Date.now())));
+      if (!removed()) fail("The chat reappeared or the list changed. Check your history.");
+    } while (Date.now() < deadline);
+    return snapshot(root);
+  }
+
+  async function more() {
+    const root = panel();
+    const rows = [...scan(root).values()];
+    const button = action(root, c.more, actionMatcher(c.moreLabels));
+    if (button) press(button);
+    else rows.at(-1)?.row.scrollIntoView({ block: "end", behavior: "instant" });
+    await sleep(c.ms.load);
+    return snapshot();
+  }
+
+  let busy = false;
+  let last = null;
+  let batch = null;
+  let serial = 0;
+
+  function record(step) {
+    last.steps.push(step);
+    // The popup can close while the batch runs.
+    browser.runtime.sendMessage?.({ channel: "google-ai-mode-helper-stage", report: last }).catch(() => {});
+  }
+
+  function progress() {
+    if (!batch) return null;
+    const { id, kind, running, stopping, done, total, error, limited } = batch;
+    return { id, kind, running, stopping, done, total, error, limited };
+  }
+
+  // Do not resume a batch when Firefox restores the page from its cache.
+  window.addEventListener("pagehide", () => {
+    if (batch?.running) batch.invalidated = true;
+  });
+
+  async function loadHistory(job) {
+    const { maxSteps, idleSteps } = c.loading;
+    let previous = snapshot();
+    let idle = 0;
+    job.done = previous.length;
+    for (let i = 0; i < maxSteps && idle < idleSteps && !job.stopping; i++) {
+      if (job.invalidated || job.href !== location.href) fail(changed);
+      const next = await more();
+      if (job.invalidated || job.href !== location.href) fail(changed);
+      const ids = new Set(next.map(t => t.id));
+      if (previous.some(t => !ids.has(t.id))) fail("Google replaced part of the list. Your selection was cleared.");
+      idle = next.length === previous.length ? idle + 1 : 0;
+      previous = next;
+      job.done = next.length;
+    }
+    job.limited = !job.stopping && idle < idleSteps;
+  }
+
+  async function executeBatch(job, items) {
+    const completed = new Set();
+    try {
+      if (job.kind === "load") return await loadHistory(job);
+      for (const thread of items) {
+        if (job.stopping) break;
+        if (job.invalidated || job.href !== location.href) fail(changed);
+        last = { preview: false, steps: [], state: "running" };
+        const rows = await processThread(thread, false, record, job);
+        const returned = rows.filter(t => completed.has(t.id));
+        if (returned.length) {
+          job.done -= returned.length;
+          fail("The chat reappeared. Check your history.");
+        }
+        completed.add(thread.id);
+        job.done++;
+        last.state = "done";
+      }
+    } catch (error) {
+      if (last) last.state = "stopped";
+      const step = last?.steps.at(-1);
+      job.error = step ? step + ". " + error.message : error.message;
+    } finally {
+      job.running = false;
+      job.href = null;
+      busy = false;
+    }
+  }
+
+  function selection(threads) {
+    if (!Array.isArray(threads) || !threads.length) fail("Select at least one chat.");
+    const available = scan(panel());
+    const seen = new Set();
+    return threads.map(({ id, title, pinned }) => {
+      const current = available.get(id);
+      if (!current || seen.has(id) || current.title !== title || current.pinned !== pinned) fail(changed);
+      seen.add(id);
+      return { id, title, pinned };
+    });
+  }
+
+  function startBatch(message) {
+    if (!isAimURL(location.href) || document.hidden) fail("Switch to the Google AI Mode tab.");
+    const kind = message.op === "load" ? "load" : "delete";
+    const items = kind === "load" ? [] : selection(message.threads);
+    last = null;
+    batch = {
+      id: ++serial, kind, href: location.href, running: true, stopping: false,
+      invalidated: false, done: 0, total: items.length, error: ""
+    };
+    busy = true;
+    void executeBatch(batch, items);
+    return { batch: progress(), report: last };
+  }
+
+  async function run(message) {
+    if (message.op === "report") return { report: last, batch: progress() };
+    if (message.op === "stop") {
+      if (batch?.running && batch.id === message.id) batch.stopping = true;
+      return { batch: progress(), report: last };
+    }
+    if (message.op === "scan" && batch?.running) return { batch: progress(), report: last };
+    if (busy) return { error: "Wait for the current operation to finish.", report: last };
+    if (message.op === "start" || message.op === "load") {
+      try { return startBatch(message); }
+      catch (error) { return { error: error.message }; }
+    }
+    busy = true;
+    const operation = message.op === "delete" || message.op === "preview";
+    if (operation) {
+      batch = null;
+      last = { preview: message.op === "preview", steps: [], state: "running" };
+    }
+    try {
+      if (operation) {
+        const rows = await processThread(message.thread, last.preview, record);
+        last.state = "done";
+        return last.preview ? { menuReady: true, report: last } : { rows, report: last };
+      }
+      if (message.op === "more") return { rows: await more() };
+      if (message.op !== "scan") fail("Unknown command.");
+      return { rows: snapshot(), report: last, batch: progress() };
+    } catch (error) {
+      if (operation) last.state = "stopped";
+      const step = operation && last.steps.at(-1);
+      return { error: step ? step + ". " + error.message : error.message, report: last, batch: progress() };
+    } finally {
+      busy = false;
+    }
+  }
+
+  browser.runtime.onMessage.addListener(message => {
+    if (message?.channel === "google-ai-mode-helper-v1") return run(message);
+    return undefined;
+  });
+  globalThis.googleAiModeHelperInstalled = true;
+})();
