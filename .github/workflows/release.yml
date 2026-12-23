@@ -1,6 +1,7 @@
 name: Release Firefox extension
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: [extension/manifest.json]
@@ -10,6 +11,7 @@ permissions:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -17,23 +19,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check for a new release
+      - name: Check the release version
         id: check
         env:
           BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          previous=$(git show "$BEFORE:extension/manifest.json" | jq -er .version)
           version=$(jq -er .version extension/manifest.json)
-          if [[ "$previous" == "$version" ]]; then
-            echo "Version $version is unchanged."
-            exit 0
-          fi
           git check-ref-format "refs/tags/v$version"
-          if gh release view "v$version" > /dev/null 2>&1; then
-            echo "Release v$version already exists."
-            exit 0
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            gh release view "v$version" > /dev/null
+          else
+            previous=$(git show "$BEFORE:extension/manifest.json" | jq -er .version)
+            if [[ "$previous" == "$version" ]]; then
+              echo "Version $version is unchanged."
+              exit 0
+            fi
+            if gh release view "v$version" > /dev/null 2>&1; then
+              echo "Release v$version already exists."
+              exit 0
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -58,6 +64,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$VERSION"
+          zip="dist/google-ai-mode-helper-firefox-$VERSION.zip"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            gh release upload "$tag" "$zip" --clobber
+            exit 0
+          fi
           gh auth setup-git
           git push origin "$GITHUB_SHA:refs/tags/$tag"
-          gh release create "$tag" "dist/google-ai-mode-helper-firefox-$VERSION.zip" --verify-tag --title "$tag"
+          gh release create "$tag" "$zip" --verify-tag --title "$tag"
