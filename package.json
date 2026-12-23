@@ -1,6 +1,6 @@
 {
   "name": "google-ai-mode-helper",
-  "version": "1.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Bulk delete your Google AI Mode chats in Firefox.",
   "author": "Alexey Sedoykin",
@@ -13,7 +13,7 @@
   "bugs": {
     "url": "https://github.com/Krusty84/google-ai-mode-helper/issues"
   },
-  "keywords": ["firefox", "webextension", "google-ai-mode", "chat-history", "bulk-delete", "google-chat", "google-ai"],
+  "keywords": ["firefox", "extension", "google-ai-mode", "chat-history", "bulk-delete", "google-chat", "google-ai"],
   "scripts": {
     "start": "web-ext run --source-dir extension",
     "lint": "web-ext lint --source-dir extension",

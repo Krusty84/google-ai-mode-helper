@@ -1,0 +1,63 @@
+name: Release Firefox extension
+
+on:
+  push:
+    branches: [main]
+    paths: [extension/manifest.json]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check for a new release
+        id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          previous=$(git show "$BEFORE:extension/manifest.json" | jq -er .version)
+          version=$(jq -er .version extension/manifest.json)
+          if [[ "$previous" == "$version" ]]; then
+            echo "Version $version is unchanged."
+            exit 0
+          fi
+          git check-ref-format "refs/tags/v$version"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "Release v$version already exists."
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        if: steps.check.outputs.version
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Validate and build the extension
+        if: steps.check.outputs.version
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Publish the Firefox ZIP
+        if: steps.check.outputs.version
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          gh auth setup-git
+          git push origin "$GITHUB_SHA:refs/tags/$tag"
+          gh release create "$tag" "dist/google-ai-mode-helper-firefox-$VERSION.zip" --verify-tag --title "$tag"

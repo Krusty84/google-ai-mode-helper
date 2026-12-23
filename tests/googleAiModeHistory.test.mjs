@@ -522,7 +522,7 @@ test("кнопка в основной панели Firefox и запуск ок
   assert.equal(m.action.default_popup, "main.html");
   assert.match(file(m.action.default_icon), /<svg[ >]/);
   assert.equal(m.commands._execute_action.suggested_key.default, "Ctrl+Shift+7");
-  assert.equal(m.browser_specific_settings.gecko.id, "google-ai-mode-helper@local.invalid");
+  assert.equal(m.browser_specific_settings.gecko.id, "google-ai-mode-helper@krusty84");
 });
 
 test("меню временно скрывает фон через aria-hidden, очередь продолжается", async () => {
