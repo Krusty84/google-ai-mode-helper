@@ -35,6 +35,8 @@ function counters() {
   $("all").indeterminate = count > 0 && count < plain.length;
   $("count").textContent = "All unpinned chats (" + plain.length + ")";
   $("review").textContent = "Delete (" + selected.size + ")";
+  $("export").textContent = "Export MD (" + selected.size + ")";
+  $("export").disabled = !selected.size;
   $("clear").disabled = !selected.size;
   $("review").disabled = !menuReady || !selected.size;
 }
@@ -42,17 +44,17 @@ function counters() {
 function render() {
   const select = mode === "select";
   const review = mode === "review";
-  const busy = mode === "load" || mode === "delete";
+  const busy = mode === "load" || mode === "delete" || mode === "export";
   $("refresh").disabled = !select || tabId === undefined;
-  $("tools").hidden = !select || !menuReady || !rows.length;
+  $("tools").hidden = !select || !rows.length;
   $("load").disabled = !rows.length;
-  $("clear").hidden = $("review").hidden = !select;
-  $("review").disabled = !select || !selected.size;
+  $("clear").hidden = $("review").hidden = $("export").hidden = !select;
+  $("review").disabled = !select || !menuReady || !selected.size;
   $("back").hidden = $("confirm").hidden = !review;
   $("confirm").disabled = !review;
   $("stop").hidden = !busy;
   $("stop").disabled = stopping;
-  $("progress").hidden = mode !== "delete";
+  $("progress").hidden = mode !== "delete" && mode !== "export";
   $("list").hidden = !select && !review;
   $("confirm").textContent = "Delete permanently (" + queue.length + ")";
   const list = $("list");
@@ -64,7 +66,7 @@ function render() {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.checked = selected.has(thread.id);
-    box.disabled = review || !menuReady;
+    box.disabled = review;
     const title = document.createElement("span");
     title.textContent = thread.title;
     title.title = thread.title;
@@ -76,7 +78,7 @@ function render() {
       label.append(pin);
     }
     box.addEventListener("click", event => {
-      if (mode !== "select" || !menuReady) return;
+      if (mode !== "select") return;
       const start = shown.findIndex(t => t.id === lastId);
       const end = shown.indexOf(thread);
       const range = event.shiftKey && start >= 0;
@@ -113,6 +115,11 @@ async function request(op, data = {}) {
 }
 
 function resultText(job) {
+  if (job.kind === "export") {
+    const count = job.error || (job.stopping ? "Stopped. " : "") +
+      "Exported " + (job.done - job.skipped.length) + " of " + job.total + ".";
+    return [count, ...job.skipped].join("\n");
+  }
   if (job.kind === "load") {
     return job.error || (job.stopping ? "Stopped. " : "") + "Chats available — " + job.done +
       (job.limited ? ". Click Load all again to continue." : ".");
@@ -145,7 +152,7 @@ async function monitor(job) {
     $("progress").value = job.done;
     $("stop").disabled = stopping || job.stopping;
     const count = job.kind === "load" ? "Chats loaded — " + job.done :
-      "Chat " + (job.done + 1) + " of " + job.total;
+      job.done === job.total ? "Preparing download" : "Chat " + (job.done + 1) + " of " + job.total;
     status(stopping || job.stopping ? "Stopping after the current operation…" :
       count + ". You can close the popup.");
     await new Promise(resolve => setTimeout(resolve, AIM_CONFIG.ms.progress));
@@ -157,7 +164,11 @@ async function monitor(job) {
 
 function displayScan(response, opening = false) {
   update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
-  if (rows.length && !menuReady) {
+  if (response.batch?.kind === "export") {
+    const job = response.batch;
+    status(resultText(job) + (response.error ? " " + response.error : ""),
+      !!(job.error || job.skipped.length || response.error));
+  } else if (rows.length && !menuReady) {
     status("Deletion disabled. Reopen the popup to check the page.", true);
   } else if (response.batch) {
     const job = response.batch;
@@ -219,7 +230,7 @@ async function refresh(opening) {
     if (opening && response.rows?.length) await checkMenu(response.rows[0]);
     displayScan(response, opening);
   } catch (error) {
-    update([]);
+    update(response?.rows || []);
     const result = response?.batch && !response.batch.running ? resultText(response.batch) + " " : "";
     status(result + "Deletion disabled. " + error.message, true);
   } finally {
@@ -230,14 +241,22 @@ async function refresh(opening) {
 async function start(kind) {
   const deleting = kind === "delete";
   if (deleting ? mode !== "review" || !queue.length : mode !== "select") return;
+  if (kind === "export") {
+    queue = rows.filter(t => selected.has(t.id));
+    if (!queue.length) return;
+  }
   mode = kind;
   stopping = false;
   $("progress").max = queue.length || 1;
   $("progress").value = 0;
   render();
-  status(deleting ? "Sending the selection to the Google tab…" : "Loading chat history…");
+  status(kind === "load" ? "Loading chat history…" : "Sending the selection to the Google tab…");
   try {
-    const { batch } = deleting ? await request("start", { threads: queue }) : await request("load");
+    if (kind === "export") {
+      const files = queue.length > 1 ? ["jszip.min.js", "googleAiModeExport.js"] : ["googleAiModeExport.js"];
+      await browser.scripting.executeScript({ target: { tabId }, files });
+    }
+    const { batch } = await request(deleting ? "start" : kind, { threads: queue });
     if (!batch) throw new Error("Could not start the queue.");
     displayScan(await monitor(batch));
   } catch (error) {
@@ -251,6 +270,7 @@ async function start(kind) {
 
 $("refresh").onclick = () => refresh(false);
 $("load").onclick = () => start("load");
+$("export").onclick = () => start("export");
 $("filter").oninput = () => {
   lastId = undefined;
   status(rows.length && !filtered().length ? "No matching chats." : "");

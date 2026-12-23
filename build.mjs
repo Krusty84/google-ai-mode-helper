@@ -24,7 +24,7 @@ for (const name of readdirSync(join(root, "extension")).sort()) {
   firefox.file(name, bytes, options);
   source.file("extension/" + name, bytes, options);
 }
-for (const name of ["README.md", "package.json", "package-lock.json", "build.mjs", "tests/googleAiModeHistory.test.mjs"]) {
+for (const name of ["README.md", "PRIVACY.md", "package.json", "package-lock.json", "build.mjs", "tests/googleAiModeHistory.test.mjs"]) {
   source.file(name, read(name), options);
 }
 for (const [type, archive] of [["firefox", firefox], ["source", source]]) {

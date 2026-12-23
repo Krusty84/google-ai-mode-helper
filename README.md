@@ -1,19 +1,21 @@
 # google-ai-mode-helper
 
-Bulk delete your Google AI Mode chats in Firefox.
+Save Google AI Mode chats as Markdown files or delete selected chats in Firefox.
 
 ## What Is This?
 
-Google AI Mode Helper is a desktop Firefox extension that allows you to bulk delete old chats with Google conducted in AI Mode.
+Google AI Mode Helper is an extension for Firefox on desktop computers. It works with the history panel in Google AI Mode.
 
 ## Features
 
 - Load more chats and filter them by title.
 - Select individual chats, a range, or all unpinned chats that match the filter.
+- Save one chat as a Markdown file or several chats in a ZIP file.
+- Delete selected chats after confirmation.
 
 ## Who is it for?
 
-For Firefox users who want to remove several Google AI chats and keep the rest of their history.
+For Firefox users who want to remove several Google AI chats and keep the rest of their history or export to MD files.
 
 ## How to install
 
@@ -31,12 +33,24 @@ Use Firefox 140 or later on a desktop computer. You can load the source files wi
 3. Wait for the page check. Compare the list with the history panel. To load more chats, click **Load all**.
 4. Use **Search by title** to filter the list. For duplicate titles, check the chat contents in Google and compare the row order.
 5. Select a chat. To select a range, hold **Shift** and click the last chat in the range.
-6. Click **Delete**. Check the full list, including chats hidden by the filter.
-7. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
+6. Check the number of selected chats. The selection includes chats hidden by the filter.
+
+### Save selected chats
+
+1. Click **Export MD**. The extension opens each selected chat in the current Google AI Mode tab.
+2. Keep the tab open. Do not change chats or reload the page during the export. You can close the extension window and open it again to check progress.
+3. Check the download and the result in the extension window. **Stop** ends the export after the current chat.
+
+For one selected chat, Firefox downloads a `.md` file. For multiple selections, it downloads a ZIP file with one Markdown file per successful chat.
+
+### Delete selected chats
+
+1. Click **Delete**. Check the full list, including chats hidden by the filter.
+2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
 Each time you open the popup, the extension checks the page and the history panel.
 It opens the first chat menu and looks for one active command to delete that chat. It closes the menu without selecting a command.
-If the check fails, the extension shows a warning and disables deletion.
+If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
 If a chat menu stays open, close it with **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
 
@@ -61,7 +75,7 @@ If available, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup wi
 
 ### Update Google page selectors
 
-If Google changes the page, inspect it in Firefox and update [the test page](tests/history.test.mjs).
+If Google changes the page, inspect it in Firefox and update [the test page](tests/googleAiModeHistory.test.mjs).
 Edit selectors in [the page configuration](extension/googleAiModeConfig.js). Prefer stable attributes to generated CSS classes.
 Edit command labels, blocked commands, and title patterns in [the command list](extension/googleAiModeCommands.js).
 
@@ -70,6 +84,8 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 | `origins`, `paths`, `mode` | Check the URL and the mode parameter. If Google omits `udm`, check for the AI Mode panel. |
 | `panel`, `row`, `expand` | Find the innermost history panel and its rows. The expand button must refer to the panel through `aria-controls`. |
 | `thread`, `title`, `attributes.id` | Check for a unique ID and the full title without a subtitle. The first line is the fallback title. |
+| `activeThread`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
+| `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |
 | `pin`, `pinExclude` | Check the pin indicator and exclude icons inside buttons. |
 | `trigger`, `triggerFallback` | Check the menu button in the selected row. Look for `aria-haspopup` first. |
 | `menu`, `menuItem`, `attributes.controls`, `directItem` | Check the linked or newly opened menu. Look for new items outside the menu container. |

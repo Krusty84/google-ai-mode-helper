@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { parseHTML } from "linkedom/worker";
+import JSZip from "jszip";
 
 const file = name => readFileSync(new URL("../extension/" + name, import.meta.url), "utf8");
 const config = file("googleAiModeConfig.js");
@@ -50,7 +51,7 @@ function fixture(opts = {}) {
   vm.runInContext(driver, context);
   vm.runInContext(driver, context);
   const call = (op, thread, opening) => handle({ channel: "google-ai-mode-helper-v1", op, opening,
-    ...(op === "start" ? { threads: thread } : op === "stop" ? { id: thread } : { thread }) });
+    ...(op === "start" || op === "export" ? { threads: thread } : op === "stop" ? { id: thread } : { thread }) });
   document.getElementById("unrelated").onclick = () => log.push("wrong");
   function bind(node) {
     const id = node.querySelector("a").getAttribute("data-thread-id");
@@ -285,6 +286,10 @@ async function popup(opts = {}, f = fixture(opts)) {
     },
     scripting: {
       executeScript: async ({ files }) => {
+        if (files.includes("googleAiModeExport.js")) {
+          for (const name of files) vm.runInContext(file(name), f.context);
+          return;
+        }
         assert.deepEqual(Array.from(files), ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]);
       }
     }
@@ -307,6 +312,320 @@ async function popup(opts = {}, f = fixture(opts)) {
   };
   return { ...f, get, choose, boxes, selectAll, opened };
 }
+
+function exportFixture(opts = {}) {
+  const f = fixture(opts);
+  const { document, list, context } = f;
+  const downloads = [];
+  const main = document.querySelector("main");
+  main.setAttribute("jsname", "coFSxe");
+  const create = document.createElement.bind(document);
+  document.createElement = name => {
+    const element = create(name);
+    if (name === "a") element.click = () => downloads.push({ name: element.getAttribute("download"), blob: context.blob });
+    return element;
+  };
+  Object.assign(context, { Blob, TextEncoder, setImmediate, Uint8Array, ArrayBuffer,
+    setTimeout: (fn, ms) => setTimeout(fn, ms === 60000 ? 0 : ms),
+    URL: class extends URL {
+      static createObjectURL(blob) { context.blob = blob; return "blob:test"; }
+      static revokeObjectURL() {}
+    }
+  });
+  Object.assign(context.AIM_CONFIG.ms, { chat: 180, chatReady: 8 });
+  for (const link of list.querySelectorAll("a")) {
+    const id = link.getAttribute("data-thread-id");
+    link.onclick = () => {
+      f.log.push("open:" + id);
+      list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      link.setAttribute("aria-current", "page");
+      f.location.href = url + "&mtid=" + id;
+      if (opts.open) return opts.open(main, id);
+      main.innerHTML = turn(id);
+    };
+  }
+  return { ...f, downloads, main };
+}
+
+function turn(id, body = "Answer " + id) {
+  return '<div class="CKgc1d" data-session-thread-id="' + id + '">' +
+    '<div class="ilZyRc R7mRQb"><span role="heading">Question ' + id + '</span><button>Copy</button></div>' +
+    '<div data-xid="VpUvz">' + body + '</div></div>';
+}
+
+test("Export MD works without Delete and preserves turns, formatting and per-answer sources", async () => {
+  const opts = { label: "Delete all", open(main, id) {
+    main.innerHTML = turn(id, '<h2>План</h2><ol><li><b>Запуск</b></li><li>Проверка</li></ol>' +
+      '<pre><code class="language-js">  a();\n  b();</code></pre>' +
+      '<table><tr><th>A</th><th>B</th></tr><tr><td>1|2</td><td>3</td></tr></table>' +
+      '<a href="https://example.org/help">Help</a><button>Copy</button><span hidden>secret</span>' +
+      '<span class="WBgIic"><a href="https://example.org/doc">Doc</a></span>') +
+      turn(id, '<p>Next <code>step</code></p><aside data-xid="aim-aside-initial-corroboration-container">' +
+      '<a href="https://example.org/next">Next source</a></aside>');
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  assert.equal(f.get("export").disabled, true);
+  f.choose(0);
+  assert.equal(f.get("review").disabled, true);
+  await f.get("export").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:a"]);
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  assert.equal(f.downloads[0].name, "Одинаковое название.md");
+  const md = await f.downloads[0].blob.text();
+  assert.deepEqual(md.trim().split(/\n+/), [
+    "# Одинаковое название", "## User", "Question a", "## Google AI", "### План",
+    "1. **Запуск**", "2. Проверка", "```js", "  a();", "  b();", "```",
+    "| A | B |", "| --- | --- |", "| 1\\|2 | 3 |", "[Help](https://example.org/help)",
+    "### Sources", "- [Doc](https://example.org/doc)", "## User", "Question a",
+    "## Google AI", "Next `step`", "### Sources", "- [Next source](https://example.org/next)"
+  ]);
+});
+
+test("A ZIP keeps duplicate titles distinct and skips stale content, even after reopening", async () => {
+  const opts = { open(main, id) {
+    if (id === "b") return;
+    main.innerHTML = turn(id, "Loading");
+    main.setAttribute("aria-busy", "true");
+    setTimeout(() => {
+      main.innerHTML = turn(id);
+      main.removeAttribute("aria-busy");
+    }, 22);
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(0); f.choose(1); f.choose(2);
+  f.get("filter").value = "missing";
+  f.get("filter").oninput();
+  const pending = f.get("export").onclick();
+  await wait(12);
+  const reopened = await popup(opts, f);
+  await pending;
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer(), { checkCRC32: true });
+  const files = Object.values(zip.files);
+  assert.equal(files.length, 2);
+  for (const [i, id] of ["a", "c"].entries()) {
+    assert.match(files[i].name, /Одинаковое название.*\.md$/);
+    assert.match(await files[i].async("string"), new RegExp("Answer " + id));
+  }
+  assert.match(reopened.get("status").textContent, /2 of 3.*#2/s);
+  assert.equal(f.log.filter(v => v.startsWith("open:")).length, 3);
+  assert.ok(!f.log.some(v => /item:|confirm:/.test(v)));
+  assert.doesNotMatch(JSON.stringify(await f.call("report")), /Одинаковое|Answer|Question|google.com/);
+});
+
+for (const successes of [0, 1]) test("Two selections with " + successes + " successful exports", async () => {
+  const opts = { open(main, id) {
+    if (successes && id === "a") main.innerHTML = turn(id);
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.selectAll();
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, successes);
+  assert.match(f.get("status").textContent, new RegExp(successes + " of 2"));
+  if (successes) {
+    assert.match(f.downloads[0].name, /\.zip$/);
+    const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer());
+    assert.equal(Object.keys(zip.files).length, 1);
+  }
+});
+
+test("Export skips a missing selection and keeps the original numbering", async () => {
+  const f = await popup({}, exportFixture());
+  f.selectAll();
+  f.list.firstElementChild.remove();
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /1 of 2.*#1/s);
+  const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer());
+  assert.deepEqual(Object.keys(zip.files), ["2 - Одинаковое название.md"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:c"]);
+});
+
+test("Stop during export finishes one chat and keeps the ZIP format", async () => {
+  const f = await popup({}, exportFixture());
+  f.selectAll();
+  const pending = f.get("export").onclick();
+  await f.get("stop").onclick();
+  await pending;
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  assert.match(f.downloads[0].name, /\.zip$/);
+  assert.match(f.get("status").textContent, /Stopped.*1 of 2/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:a"]);
+});
+
+test("Export uses the current chat, preserves code and collects only its cited URLs", async () => {
+  const f = await popup({}, exportFixture());
+  f.main.innerHTML = turn("a", '<p>Run</p><pre><code>foo\n\n\n  ```\nbar</code></pre>' +
+    '<span class="WBgIic"><button data-icl-uuid="p">Source</button></span>' +
+    '<!--TgQPHd|||[["p","https://example.org/a"],["q","https://example.org/b"]]-->' +
+    '<a href="javascript:alert(0)">ignored</a>');
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  const text = await f.downloads[0].blob.text();
+  assert.match(text, /````\nfoo\n\n\n  ```\nbar\n````/);
+  assert.match(text, /### Sources\n\n- \[example.org\]\(https:\/\/example.org\/a\)/);
+  assert.doesNotMatch(text, /javascript:|example.org\/b/);
+});
+
+test("Export checks session identity and does not save a partial last turn", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = id === "a" ? turn("other") : turn(id) + '<div class="Ax52xb">Still loading</div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.selectAll();
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 0);
+  assert.match(f.get("status").textContent, /0 of 2.*#1.*#2/s);
+});
+
+test("Export does not click a menu command or leave Google AI Mode", async () => {
+  const f = await popup({}, exportFixture());
+  f.selectAll();
+  f.list.firstElementChild.querySelector("a").setAttribute("href", "https://example.org/");
+  f.list.lastElementChild.querySelector("a").setAttribute("data-id", "deleteButton");
+  await f.get("export").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal(f.downloads.length, 0);
+});
+
+test("Export waits for a new answer if Google copies the old turn before the next one loads", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = main.innerHTML;
+    setTimeout(() => { main.innerHTML = turn(id); }, 45);
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.main.innerHTML = turn("old").replace('data-session-thread-id="old"', "");
+  f.choose(0);
+  await f.get("export").onclick();
+  const md = await f.downloads[0].blob.text();
+  assert.match(md, /Answer a/);
+  assert.doesNotMatch(md, /Answer old/);
+});
+
+test("Export reads citation records from the matching turn outside the answer", async () => {
+  const f = await popup({}, exportFixture());
+  f.main.innerHTML = turn("a", '<p>One</p><button data-icl-uuid="x">Source</button>')
+    .replace("</div></div>", '</div><!--TgQPHd|||[["x","https://example.org/a"]]--></div>') +
+    turn("a", "Two");
+  f.choose(0);
+  await f.get("export").onclick();
+  const md = await f.downloads[0].blob.text();
+  assert.match(md, /One.*https:\/\/example.org\/a.*Two/s);
+});
+
+test("Export reads the disabled current chat and two history chats in a shared turn root", async () => {
+  const opts = { open(host, id) {
+    host.innerHTML = '<div data-xid="aim-mars-turn-root" data-session-thread-id="' + id + '">' +
+      '<span role="heading">Question ' + id + '</span>' +
+      '<div data-streaming-container><p>First ' + id + '</p><span role="heading">Details</span></div>' +
+      '<span role="heading">Follow up</span><div data-streaming-container>Last ' + id + '</div></div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  const first = f.list.querySelector("a");
+  first.setAttribute("aria-current", "page");
+  first.setAttribute("aria-disabled", "true");
+  opts.open(f.main, "a");
+  f.choose(0); f.choose(1); f.choose(2);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 3 of 3/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:b", "open:c"]);
+  const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer());
+  for (const [i, file] of Object.values(zip.files).entries()) {
+    const id = "abc"[i];
+    const md = await file.async("string");
+    assert.equal(md.match(/## User\n/g).length, 2);
+    assert.match(md, new RegExp("Question " + id + ".*First " + id + ".*Follow up.*Last " + id, "s"));
+  }
+});
+
+test("Export reads the question and answer inside Google's shared tonYlb wrapper", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = '<div role="main"><div data-xid="aim-mars-turn-root"><div class="tonYlb">' +
+      '<div class="ilZyRc hzIy R7mRQb" hidden></div><div class="CKgc1d">' +
+      '<div class="ilZyRc R7mRQb"><div>Question ' + id + '</div></div>' +
+      '<div class="mZJni" jsname="KFl8ub" data-xid="VpUvz"><p>Answer ' + id + '</p></div>' +
+      '</div></div></div></div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 1 of 1/);
+  const md = await f.downloads[0].blob.text();
+  assert.equal(md.slice(md.indexOf("## User")), "## User\n\nQuestion a\n\n## Google AI\n\nAnswer a\n");
+});
+
+test("Export ignores a hidden old host and reads the visible answer without jsname", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = '<div hidden>' + turn("old") + '</div>' +
+      '<div class="CKgc1d"><div class="tonYlb">Question</div><div class="mZJni">New ' + id + '</div></div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(1);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 1 of 1/);
+  const md = await f.downloads[0].blob.text();
+  assert.match(md, /New b/);
+  assert.doesNotMatch(md, /Answer old/);
+});
+
+test("Export reports separate row, identity and markup failures without chat data", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = id === "b" ? turn("different") : '<div class="CKgc1d"><div class="tonYlb">Private</div></div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(0); f.choose(1); f.choose(2);
+  f.list.firstElementChild.remove();
+  await f.get("export").onclick();
+  const status = f.get("status").textContent;
+  assert.match(status, /#1.*not in the history/i);
+  assert.match(status, /#2.*ID mismatch/i);
+  assert.match(status, /#3.*no answer/i);
+  assert.doesNotMatch(status, /Private|different|Question|Одинаковое|google.com/);
+  assert.equal(f.downloads.length, 0);
+});
+
+test("Export reads all visible turn roots and ignores an unrelated loading indicator", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = '<div role="progressbar"></div>' +
+      '<div data-xid="aim-mars-turn-root">' + turn(id, "One") + '</div>' +
+      '<div data-xid="aim-mars-turn-root">' + turn(id, "Two") + '</div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 1 of 1/);
+  const md = await f.downloads[0].blob.text();
+  assert.match(md, /One.*Two/s);
+});
+
+test("Export reads boxless message wrappers and ignores retained content hidden by CSS", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = '<div class="old-chat">' + turn("old") + '</div>' + turn(id);
+    for (const el of main.querySelectorAll(".old-chat, .old-chat *, [data-xid]")) el.getClientRects = () => [];
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.context.getComputedStyle = el => ({
+    display: el.closest(".old-chat") ? "none" : el.hasAttribute("data-xid") ? "contents" : "block",
+    visibility: "visible"
+  });
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 1 of 1/);
+  const md = await f.downloads[0].blob.text();
+  assert.match(md, /Answer a/);
+  assert.doesNotMatch(md, /Answer old/);
+});
+
+test("Export waits for an already open chat while its disabled history entry loads", async () => {
+  const f = await popup({}, exportFixture());
+  f.location.href = url + "&mtid=a";
+  f.list.querySelector("a").setAttribute("aria-disabled", "true");
+  f.choose(0);
+  setTimeout(() => { f.main.innerHTML = turn("a"); }, 25);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 1 of 1/);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
 
 test("Opening the popup checks one menu without deleting a chat", async () => {
   const f = await popup({ immediate: true, maskMenu: true });
@@ -414,7 +733,7 @@ test("Only reopening the popup repeats the startup check after a failure", async
   opts.label = "Delete all";
   const reopened = await popup({}, f);
   assert.ok(reopened.get("status").classList.contains("warning"));
-  assert.equal(reopened.boxes().length, 0);
+  assert.equal(reopened.boxes().length, 3);
   const { rows } = await f.call("scan");
   assert.ok((await f.call("start", rows)).error);
   assert.ok((await f.call("delete", rows[1])).error);
@@ -424,7 +743,10 @@ test("Only reopening the popup repeats the startup check after a failure", async
   assert.equal(reopened.boxes().length, 3);
   assert.ok(reopened.get("status").classList.contains("warning"));
   assert.equal(reopened.get("review").disabled, true);
-  assert.ok(reopened.boxes().every(box => box.disabled));
+  assert.ok(reopened.boxes().every(box => !box.disabled));
+  reopened.choose(0);
+  assert.equal(reopened.get("review").disabled, true);
+  assert.equal(reopened.get("export").disabled, false);
   const recovered = await popup({}, f);
   assert.equal(recovered.get("status").classList.contains("warning"), false);
   recovered.choose(0);

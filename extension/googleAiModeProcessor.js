@@ -366,7 +366,9 @@
   function progress() {
     if (!batch) return null;
     const { id, kind, running, stopping, done, total, error, limited } = batch;
-    return { id, kind, running, stopping, done, total, error, limited };
+    const report = { id, kind, running, stopping, done, total, error, limited };
+    if (kind === "export") report.skipped = batch.skipped;
+    return report;
   }
 
   // Do not resume a batch when Firefox restores the page from its cache.
@@ -392,10 +394,116 @@
     job.limited = !job.stopping && idle < idleSteps;
   }
 
+  async function readChat(job, expected) {
+    const row = selectedRow(panel(), expected.id);
+    const entry = row && readRow(row);
+    if (!entry || entry.id !== expected.id) fail("Chat not in the history panel. Refresh the list.");
+    if (norm(entry.title) !== norm(expected.title)) fail("Chat title changed. Refresh the list.");
+
+    function activeIds() {
+      const threads = all(document, c.thread).filter(el => el.closest(c.panel) && visible(el));
+      const active = threads.filter(el => el.matches(c.activeThread) || el.closest(c.row)?.matches(c.activeThread));
+      if (active.length) return new Set(active.map(el => el.getAttribute(attr.id).trim()));
+      const route = new URL(location.href).searchParams.get("mtid");
+      if (route) return new Set([route]);
+      return new Set(threads.filter(el => el.matches(c.activeThreadClass)).map(el => el.getAttribute(attr.id).trim()));
+    }
+
+    const { shown } = AIM_EXPORT;
+    let reason;
+    function current() {
+      const answers = all(document, c.answer).filter(shown);
+      // One conversation may have a separate turn root for each question.
+      const hosts = all(document, c.conversation).filter(el => answers.length && answers.every(a => el.contains(a)));
+      const parent = answers[0]?.closest(c.turn)?.parentElement;
+      const root = only(innermost(hosts)) || (parent && answers.every(a => parent.contains(a)) ? parent : null);
+      if (!root) {
+        reason = (answers.length ? "No common chat container." : "No answer found.") + " Turns " + all(document, c.turn).length +
+          ", prompts " + all(document, c.prompt).length + ", answers " + all(document, c.answer).length + ".";
+        return;
+      }
+      const ids = activeIds();
+      const sessions = [root, ...all(root, "[data-session-thread-id]")];
+      for (const el of sessions) {
+        const id = el.getAttribute("data-session-thread-id");
+        if (id && shown(el)) ids.add(id.trim());
+      }
+      if (ids.size === 1 && ids.has(expected.id)) return root;
+      reason = ids.size ? "Chat ID mismatch. The page still shows another chat." : "No active chat ID found.";
+    }
+
+    // The sidebar and URL can switch before Google replaces the old answer.
+    const previous = new Set();
+    const active = activeIds();
+    if (!(active.size === 1 && active.has(expected.id)) && !current()) {
+      if (dialogs().length) fail("Close the Google dialog.");
+      if (!ready(entry.thread)) fail("The chat button is unavailable.");
+      if (entry.thread.closest([c.trigger, c.triggerFallback, c.deleteMarker, c.directItem].join(", "))) {
+        fail("The chat button matches a menu control.");
+      }
+      const link = entry.thread.closest("a[href]");
+      if (link) {
+        const url = new URL(link.getAttribute("href"), location.href);
+        if (!isAimURL(url.href) || url.origin !== new URL(location.href).origin || link.target === "_blank") {
+          fail("The link does not open in this Google AI Mode tab.");
+        }
+      }
+      for (const el of all(document, c.answer).filter(shown)) {
+        if (el.textContent.trim()) previous.add(el.textContent);
+      }
+      press(entry.thread);
+    }
+    let text, since;
+    return wait(() => {
+      if (job.invalidated || !isAimURL(location.href)) fail(changed);
+      const root = current();
+      if (!root) {
+        text = null;
+        return;
+      }
+      const pending = root.matches(c.pending) || all(root, c.pending).some(el =>
+        shown(el) && (el.closest(c.turn) || el.closest(c.answer) || el.querySelector(c.answer)));
+      if (pending || all(root, c.answer).some(el => shown(el) && previous.has(el.textContent) &&
+          el.closest("[data-session-thread-id]")?.getAttribute("data-session-thread-id") !== expected.id)) {
+        reason = pending ? "The answer is still loading." : "The previous answer is still visible.";
+        text = null;
+        return;
+      }
+      const next = AIM_EXPORT.read(root, expected.title);
+      if (!next || next !== text) {
+        reason = next ? "The chat is still changing." : "Incomplete conversation. Prompts " +
+          all(root, c.prompt).length + ", answers " + all(root, c.answer).length + ".";
+        text = next;
+        since = Date.now();
+      } else if (Date.now() - since >= c.ms.chatReady) return next;
+    }, c.ms.chat, () => reason);
+  }
+
+  async function exportChats(job, items) {
+    const files = [];
+    for (const thread of items) {
+      if (job.stopping) break;
+      if (job.invalidated || !isAimURL(location.href)) fail(changed);
+      const number = job.done + 1;
+      try {
+        const text = await readChat(job, thread);
+        const name = AIM_EXPORT.filename(thread.title, job.total > 1 ? number : 0);
+        files.push({ name, text });
+      } catch (error) {
+        if (job.invalidated || !isAimURL(location.href)) fail(changed);
+        job.skipped.push("#" + number + " — " + error.message);
+      }
+      job.done++;
+    }
+    if (files.length) await AIM_EXPORT.download(files, job.total > 1);
+  }
+
   async function executeBatch(job, items) {
     const completed = new Set();
     try {
       if (job.kind === "load") return await loadHistory(job);
+      if (job.kind === "export") return await exportChats(job, items);
+      if (job.kind !== "delete") fail("Unknown command.");
       for (const thread of items) {
         if (job.stopping) break;
         if (job.invalidated || job.href !== location.href) fail(changed);
@@ -411,8 +519,8 @@
         last.state = "done";
       }
     } catch (error) {
-      if (last) last.state = "stopped";
-      const step = last?.steps.at(-1);
+      if (last && job.kind === "delete") last.state = "stopped";
+      const step = job.kind === "delete" && last?.steps.at(-1);
       job.error = step ? step + ". " + error.message : error.message;
     } finally {
       job.running = false;
@@ -421,13 +529,17 @@
     }
   }
 
-  function selection(threads) {
+  function selection(threads, kind) {
     if (!Array.isArray(threads) || !threads.length) fail("Select at least one chat.");
-    const available = scan(panel());
+    // Export checks each row when it opens, so one missing chat does not cancel the rest.
+    const available = kind === "delete" && scan(panel());
     const seen = new Set();
     return threads.map(({ id, title, pinned }) => {
-      const current = available.get(id);
-      if (!current || seen.has(id) || current.title !== title || current.pinned !== pinned) fail(changed);
+      if (!id || seen.has(id)) fail(changed);
+      if (available) {
+        const current = available.get(id);
+        if (!current || current.title !== title || current.pinned !== pinned) fail(changed);
+      }
       seen.add(id);
       return { id, title, pinned };
     });
@@ -435,13 +547,14 @@
 
   function startBatch(message) {
     if (!isAimURL(location.href) || document.hidden) fail("Switch to the Google AI Mode tab.");
-    const kind = message.op === "load" ? "load" : "delete";
-    const items = kind === "load" ? [] : selection(message.threads);
-    last = null;
+    const kind = message.op === "start" ? "delete" : message.op;
+    const items = kind === "load" ? [] : selection(message.threads, kind);
+    if (kind !== "export") last = null;
     batch = {
       id: ++serial, kind, href: location.href, running: true, stopping: false,
       invalidated: false, done: 0, total: items.length, error: ""
     };
+    if (kind === "export") batch.skipped = [];
     busy = true;
     void executeBatch(batch, items);
     return { batch: progress(), report: last };
@@ -458,14 +571,14 @@
     if ((message.op === "start" || message.op === "delete") && last?.preview && last.state === "stopped") {
       return { error: "Reopen the popup to check the Google AI Mode page." };
     }
-    if (message.op === "start" || message.op === "load") {
+    if (message.op === "start" || message.op === "load" || message.op === "export") {
       try { return startBatch(message); }
       catch (error) { return { error: error.message }; }
     }
     busy = true;
     const operation = message.op === "delete" || message.op === "preview";
     if (operation) {
-      batch = null;
+      if (message.op !== "preview" || batch?.kind !== "export") batch = null;
       last = { preview: message.op === "preview", steps: [], state: "running" };
     }
     try {

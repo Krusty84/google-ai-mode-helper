@@ -2,7 +2,7 @@
   "name": "google-ai-mode-helper",
   "version": "1.0.0",
   "private": true,
-  "description": "Bulk delete your Google AI Mode chats in Firefox.",
+  "description": "Export selected Google AI Mode chats to Markdown or delete them in bulk in Firefox.",
   "author": "Alexey Sedoykin",
   "license": "MIT",
   "homepage": "https://github.com/Krusty84/google-ai-mode-helper",

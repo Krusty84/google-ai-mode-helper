@@ -31,6 +31,15 @@ globalThis.AIM_CONFIG = {
   openSidebar: '[data-xid="m3fCN"]:has(#aim-lhs-panel-threads-view-container) button[jsname="JIu0P"][aria-label]:not([aria-controls])',
   row: 'li, [role="listitem"]',
   thread: "[data-thread-id]",
+  activeThread: '[aria-current="page"], [aria-current="true"], [aria-selected="true"]',
+  activeThreadClass: '.qqMZif.gkM3Zc, .qqMZif.MwdR7',
+  conversation: '[jsname="coFSxe"], [jsname="guest_container_"], main, [role="main"]',
+  turn: '[data-xid="aim-mars-turn-root"], .CKgc1d',
+  // Google also uses .tonYlb around a complete turn.
+  prompt: '.ilZyRc.R7mRQb, .Ax52xb, .tonYlb:not(:has(.CKgc1d)), [data-message-author-role="user"], [data-xid="aim-mars-turn-root"] span[role="heading"]',
+  answer: '[data-xid="VpUvz"], [jsname="KFl8ub"].mZJni, [data-message-author-role="assistant"], .CKgc1d .mZJni, [data-xid="aim-mars-turn-root"] [data-streaming-container]',
+  sources: '[data-xid="aim-aside-initial-corroboration-container"], .N6Axvb, .WBgIic, [data-citation]',
+  pending: '[aria-busy="true"], [role="progressbar"], [data-streaming="true"], [data-complete="false"]',
   // The accessible name includes the full title without the subtitle.
   title: '[data-thread-title], [role="heading"]',
   pin: '[data-pinned="true"], [role="img"][aria-label]:not([aria-hidden="true"])',
@@ -53,7 +62,7 @@ globalThis.AIM_CONFIG = {
 
   ms: {
     poll: 100, progress: 350, panel: 3000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
-    menuReady: 120, confirmReady: 250, settle: 1600, load: 1000
+    menuReady: 120, confirmReady: 250, settle: 1600, load: 1000, chat: 20000, chatReady: 1400
   },
   loading: { maxSteps: 80, idleSteps: 3 }
 };

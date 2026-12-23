@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Google AI Mode Helper",
-  "description": "Bulk delete your Google AI Mode chats.",
+  "description": "Export selected Google AI Mode chats to Markdown or delete them in bulk.",
   "version": "1.0.0",
   "browser_specific_settings": {
     "gecko": {
