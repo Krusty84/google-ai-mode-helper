@@ -139,6 +139,7 @@
     for (;;) {
       const result = check();
       if (result) return result;
+      if (remaining <= 0 && !message) return;
       if (remaining <= 0) fail(typeof message === "function" ? message() : message);
       const hidden = background();
       const start = Date.now();
@@ -237,12 +238,25 @@
       return menuDialogs;
     } finally {
       // Close only the menu that this check opened, even if its command was invalid.
-      if (preview && items && (visible(openedMenu) || items.some(visible))) {
+      const menuOpen = () => visible(openedMenu) || items.some(visible);
+      if (preview && items && menuOpen()) {
         check(true);
         if (button() !== trigger || trigger.closest(c.disabled) || (original && controls() !== original)) fail(changed);
         trigger.click();
-        await wait(() => visible(row) && !visible(openedMenu) && !items.some(visible) &&
-          !dialogs().length && !all(document, menuParts).some(fresh),
+        if (menuOpen()) await sleep(c.ms.menuReady);
+        if (menuOpen()) {
+          check(true);
+          const target = items.find(visible) || openedMenu;
+          if (button() !== trigger || dialogs().some(dialog => !dialog.contains(target))) fail(changed);
+          target.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true
+          }));
+        }
+        // Google can render unrelated lists while the menu closes.
+        const remaining = el => fresh(el) && (el.getAttribute("role") !== "list" ||
+          el.id && el.id === controls() || all(el, c.menuItem).some(item => inspect(item).match));
+        await wait(() => visible(row) && !menuOpen() &&
+          !dialogs().length && !all(document, menuParts).some(remaining),
           c.ms.menu, "Close the Google menu and reopen the popup.");
         check();
       }
@@ -255,7 +269,7 @@
       const id = el.getAttribute(attr.controls);
       const target = id && document.getElementById(id);
       return target && target.matches(c.panel) && !visible(target);
-    }));
+    })) || only(all(document, c.openSidebar).filter(el => ready(el) && !el.closest(c.row)));
     if (!button) return false;
     press(button);
     return true;
@@ -276,7 +290,7 @@
       const root = findPanel();
       const row = root && selectedRow(root, expected.id);
       if (visible(row)) return { root, row };
-      if (!expanded) expanded = expandHistory();
+      if (!root && !expanded) expanded = expandHistory();
     }, c.ms.panel, "The selected chat is unavailable. Expand the history panel and reopen the popup.");
 
     // A modal can hide the panel from assistive technology while the row stays on screen.
@@ -347,8 +361,6 @@
 
   function record(step) {
     last.steps.push(step);
-    // The popup can close while the batch runs.
-    browser.runtime.sendMessage?.({ channel: "google-ai-mode-helper-stage", report: last }).catch(() => {});
   }
 
   function progress() {
@@ -464,6 +476,11 @@
       }
       if (message.op === "more") return { rows: await more() };
       if (message.op !== "scan") fail("Unknown command.");
+      if (message.opening && !document.hidden && !dialogs().length) {
+        if (!findPanel()) expandHistory();
+        // The panel can appear before its rows. An empty history is valid.
+        await wait(() => findPanel()?.querySelector(c.thread), c.ms.panel);
+      }
       return { rows: snapshot(), report: last, batch: progress() };
     } catch (error) {
       if (operation) last.state = "stopped";

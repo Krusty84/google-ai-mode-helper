@@ -97,7 +97,7 @@ In the tab, the command script adds labels and title patterns to `AIM_CONFIG`.
 - The popup keeps the rows, selected IDs, and review list in memory. Closing it clears an unconfirmed selection. [extension/main.js:9](../extension/main.js#L9) · [README.md:38](../README.md?plain=1#L38)
 - Each row sent to the popup contains `id`, `title`, and `pinned`. DOM nodes stay in the tab. [extension/googleAiModeProcessor.js:71](../extension/googleAiModeProcessor.js#L71)
 - The tab owns the batch ID, counters, stop flag, error, and last report. A `stop` request must match the current batch ID. The loop checks the flag between chats. [extension/googleAiModeProcessor.js:414](../extension/googleAiModeProcessor.js#L414) · [extension/googleAiModeProcessor.js:425](../extension/googleAiModeProcessor.js#L425) · [extension/googleAiModeProcessor.js:373](../extension/googleAiModeProcessor.js#L373)
-- The tab sends step updates. The popup also polls with `report` and requests a new scan when the batch ends. [extension/googleAiModeProcessor.js:333](../extension/googleAiModeProcessor.js#L333) · [extension/main.js:166](../extension/main.js#L166)
+- The popup checks progress with `report` and requests a new scan when the batch ends. [extension/googleAiModeProcessor.js:451](../extension/googleAiModeProcessor.js#L451) · [extension/main.js:152](../extension/main.js#L152)
 
 ## Key design decisions
 

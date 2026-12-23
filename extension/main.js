@@ -21,22 +21,6 @@ function status(text, warning = false) {
   $("status").classList.toggle("warning", warning);
 }
 
-function showReport(report) {
-  const box = $("trace");
-  box.hidden = !report;
-  if (!report) return;
-  const state = {
-    running: "in progress", stopped: "stopped",
-    done: report.preview ? "command found" : "chat removed from the list"
-  }[report.state];
-  box.textContent = (report.preview ? "Menu check" : "Last chat") +
-    " · " + report.steps.concat(state).join(" → ");
-}
-
-browser.runtime?.onMessage.addListener((message, sender) => {
-  if (sender.tab?.id === tabId && message.channel === "google-ai-mode-helper-stage") showReport(message.report);
-});
-
 function filtered() {
   const query = $("filter").value.trim().toLowerCase();
   return rows.filter(item => item.title.toLowerCase().includes(query));
@@ -50,7 +34,6 @@ function counters() {
   $("all").checked = !!count && count === plain.length;
   $("all").indeterminate = count > 0 && count < plain.length;
   $("count").textContent = "All unpinned chats (" + plain.length + ")";
-  $("preview").hidden = mode !== "select" || selected.size !== 1;
   $("review").textContent = "Delete (" + selected.size + ")";
   $("clear").disabled = !selected.size;
   $("review").disabled = !menuReady || !selected.size;
@@ -61,7 +44,6 @@ function render() {
   const review = mode === "review";
   const busy = mode === "load" || mode === "delete";
   $("refresh").disabled = !select || tabId === undefined;
-  $("preview").hidden = true;
   $("tools").hidden = !select || !menuReady || !rows.length;
   $("load").disabled = !rows.length;
   $("clear").hidden = $("review").hidden = !select;
@@ -125,7 +107,6 @@ async function request(op, data = {}) {
   } catch {
     throw new Error("Lost connection to the page. Reopen the popup to check progress.");
   }
-  if (response?.report || op === "scan" || op === "load") showReport(response?.report);
   if (!response) throw new Error("Reload the Google AI Mode tab.");
   if (response.error && !response.batch) throw new Error(response.error);
   return response;
@@ -220,7 +201,6 @@ async function checkMenu(thread) {
 async function refresh(opening) {
   mode = "scan";
   render();
-  showReport(null);
   status(opening ? "Checking the Google AI Mode page and chat history…" : "Reading chat history…");
   let response;
   try {
@@ -232,12 +212,11 @@ async function refresh(opening) {
         target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
       });
     }
-    response = await request("scan");
+    response = await request("scan", { opening });
     if (response.batch?.running) response = await monitor(response.batch);
     $("filter").value = "";
     selected.clear();
     if (opening && response.rows?.length) await checkMenu(response.rows[0]);
-    if (!opening && response.report?.preview) showReport(null);
     displayScan(response, opening);
   } catch (error) {
     update([]);
@@ -270,21 +249,6 @@ async function start(kind) {
   }
 }
 
-$("preview").onclick = async () => {
-  if (mode !== "select" || selected.size !== 1) return;
-  const thread = rows.find(t => selected.has(t.id));
-  if (!thread) return;
-  try {
-    await checkMenu(thread);
-    status("Delete command found. The chat is still in your history.");
-  } catch (error) {
-    update([]);
-    status("Deletion disabled. " + error.message, true);
-  } finally {
-    mode = "select";
-    render();
-  }
-};
 $("refresh").onclick = () => refresh(false);
 $("load").onclick = () => start("load");
 $("filter").oninput = () => {

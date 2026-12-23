@@ -22,7 +22,7 @@ const row = (id, pin = false) => `<div role="listitem">
 </div>`;
 
 function fixture(opts = {}) {
-  const { document, Element } = parseHTML(`<!doctype html><html><body>
+  const { document, Element, Event } = parseHTML(`<!doctype html><html><body>
     <div id="aim-lhs-panel-threads-view-container">
       <aside data-xid="aim-threads-view">
         <section data-xid="threads-list-root" role="list">${row("a")}${row("b", true)}${row("c")}</section>
@@ -38,6 +38,9 @@ function fixture(opts = {}) {
   let handle;
   const context = vm.createContext({
     URL, document, location, window: document.defaultView, setTimeout, clearTimeout,
+    KeyboardEvent: class extends Event {
+      constructor(type, init) { super(type, init); this.key = init.key; }
+    },
     getComputedStyle: () => ({ visibility: "visible" }),
     browser: { runtime: { onMessage: { addListener(fn) { assert.ok(!handle); handle = fn; } } } }
   });
@@ -46,7 +49,7 @@ function fixture(opts = {}) {
   Object.assign(context.AIM_CONFIG.ms, { poll: 1, panel: 55, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
   vm.runInContext(driver, context);
   vm.runInContext(driver, context);
-  const call = (op, thread) => handle({ channel: "google-ai-mode-helper-v1", op,
+  const call = (op, thread, opening) => handle({ channel: "google-ai-mode-helper-v1", op, opening,
     ...(op === "start" ? { threads: thread } : op === "stop" ? { id: thread } : { thread }) });
   document.getElementById("unrelated").onclick = () => log.push("wrong");
   function bind(node) {
@@ -277,7 +280,7 @@ async function popup(opts = {}, f = fixture(opts)) {
       sendMessage: async (id, msg, options) => {
         assert.equal(id, 12);
         assert.equal(options.frameId, 0);
-        return structuredClone(await f.call(msg.op, msg.threads ?? msg.id ?? msg.thread));
+        return structuredClone(await f.call(msg.op, msg.threads ?? msg.id ?? msg.thread, msg.opening));
       }
     },
     scripting: {
@@ -317,6 +320,74 @@ test("Opening the popup checks one menu without deleting a chat", async () => {
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a"]);
+});
+
+test("Escape closes a chat menu that ignores a second click", async () => {
+  const f = await popup({ stuckMenu: true, onOpen({menu}) {
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape") menu.remove();
+    });
+  }});
+  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.equal(f.document.getElementById("menu-a"), null);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  f.choose(0);
+  assert.equal(f.get("review").disabled, false);
+});
+
+test("A new unrelated list does not keep a closed chat menu open", async () => {
+  const f = await popup({ onOpen({document}) {
+    document.body.insertAdjacentHTML("beforeend", '<div role="list"><a href="/">Suggestion</a></div>');
+  }});
+  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A replacement menu still blocks deletion after the original menu closes", async () => {
+  const f = await popup({ onOpen({node, menu}) {
+    node.querySelector("button").addEventListener("click", () => {
+      menu.ownerDocument.body.append(menu.cloneNode(true));
+    }, { once: true });
+  }});
+  assert.match(f.get("status").textContent, /Close the Google menu/);
+  assert.equal(f.get("review").disabled, true);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("Opening the popup expands the Google sidebar and waits for the chats", async () => {
+  const f = fixture();
+  const panel = f.list.parentElement.parentElement;
+  const sidebar = f.document.createElement("div");
+  sidebar.setAttribute("data-xid", "m3fCN");
+  f.document.body.append(sidebar);
+  sidebar.append(panel);
+  panel.hidden = true;
+  const rows = [...f.list.children];
+  f.list.replaceChildren();
+  for (const host of [f.document.body, sidebar]) {
+    const button = f.document.createElement("button");
+    button.setAttribute("jsname", "JIu0P");
+    button.setAttribute("aria-label", "Открыть боковую панель");
+    button.onclick = () => {
+      f.log.push(host === sidebar ? "expand" : "wrong");
+      panel.hidden = false;
+      setTimeout(() => f.list.append(...rows), 5);
+    };
+    host.append(button);
+  }
+  const view = await popup({}, f);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a"]);
+  assert.equal(view.boxes().length, 3);
+});
+
+test("A missing history panel does not show the previous menu failure", async () => {
+  const f = await popup({ stuckMenu: true, maskMenu: true });
+  assert.match(f.get("status").textContent, /Close the Google menu/);
+  const reopened = await popup({}, f);
+  assert.match(reopened.get("status").textContent, /history panel/);
+  assert.doesNotMatch(reopened.get("status").textContent, /Close the Google menu/);
+  assert.equal(reopened.get("review").disabled, true);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 for (const [name, opts, warning] of [
@@ -371,7 +442,6 @@ test("Refresh reads the list and clears the selection without checking a menu", 
   await pending;
   assert.equal(f.boxes().length, 2);
   assert.equal(f.get("status").textContent, "");
-  assert.equal(f.get("trace").hidden, true);
   assert.equal(f.get("review").disabled, true);
   assert.equal(f.get("review").textContent, "Delete (0)");
   f.choose(1);
@@ -559,17 +629,15 @@ test("панель временно скрыта между выбором и н
   assert.deepEqual(f.log, ["menu:a","item:a","confirm:a"]);
 });
 
-test("проверка меню в окне расширения не нажимает команду даже при мгновенном удалении", async () => {
+test("The popup checks the menu automatically without a trace or manual check button", async () => {
   const f = await popup({ maskMenu: true, immediate: true });
-  assert.equal(f.get("preview").hidden, true);
-  f.choose(0);
-  assert.equal(f.get("preview").hidden, false);
-  await f.get("preview").onclick();
+  assert.ok(!f.get("trace"));
   assert.match(f.get("status").textContent, /Delete command found/);
-  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
+  f.choose(0);
+  assert.ok(!f.get("preview"));
+  assert.equal(f.get("review").disabled, false);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
   assert.equal(f.list.children.length, 3);
-  f.choose(2);
-  assert.equal(f.get("preview").hidden, true);
 });
 
 test("закрытая панель раскрывается только по явной связи с кнопкой", async () => {
@@ -773,8 +841,9 @@ test("реакция на «Удалить» в вынесенном пункт�
   await f.get("confirm").onclick();
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a"]);
   assert.match(f.get("status").textContent, /Removed from the list — 1 of 1/);
-  assert.match(f.get("trace").textContent, /Chat menu → Delete command → Google confirmation → Verify removal/);
-  assert.doesNotMatch(f.get("trace").textContent, /Одинаковое|google.com|menu-a/);
+  const { report } = await f.call("report");
+  assert.deepEqual(Array.from(report.steps), ["Find chat", "⋮ button", "Chat menu", "Delete command", "Google confirmation", "Verify removal"]);
+  assert.doesNotMatch(f.get("status").textContent, /Одинаковое|google.com|menu-a/);
 });
 
 test("вынесенный пункт «Удалить все» и ранее видимая команда недопустимы", async () => {
@@ -1076,17 +1145,12 @@ test("подгрузка истории продолжается при блок
   assert.equal(reopened.get("review").disabled, true);
 });
 
-test("нет получателя сообщений после закрытия окна — обработка идёт один раз", async () => {
+test("A batch runs once without sending step updates to the popup", async () => {
   const f = fixture({ onOpen({document}) { document.hidden = true; } });
-  let calls = 0;
-  f.context.browser.runtime.sendMessage = async () => {
-    calls++;
-    throw new Error("Could not establish connection. Receiving end does not exist.");
-  };
+  f.context.browser.runtime.sendMessage = () => assert.fail("Unexpected step update");
   const rows = (await f.call("scan")).rows;
   await f.call("start", [rows[1], rows[2]]);
   const job = await waitForJob(f);
-  assert.ok(calls > 0);
   assert.equal(job.done, 2, job.error);
   assert.deepEqual(f.log, ["menu:b","item:b","confirm:b","menu:c","item:c","confirm:c"]);
 });

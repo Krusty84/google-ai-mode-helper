@@ -28,6 +28,7 @@ globalThis.AIM_CONFIG = {
 
   panel: '[data-xid="aim-threads-view"], #aim-lhs-panel-threads-view-container',
   expand: ':is(button, [role="button"])[aria-controls][aria-expanded="false"]',
+  openSidebar: '[data-xid="m3fCN"]:has(#aim-lhs-panel-threads-view-container) button[jsname="JIu0P"][aria-label]:not([aria-controls])',
   row: 'li, [role="listitem"]',
   thread: "[data-thread-id]",
   // The accessible name includes the full title without the subtitle.

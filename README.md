@@ -36,7 +36,8 @@ Use Firefox 140 or later on a desktop computer. You can load the source files wi
 
 Each time you open the popup, the extension checks the page and the history panel.
 It opens the first chat menu and looks for one active command to delete that chat. It closes the menu without selecting a command.
-If the check fails, the extension shows a warning and disables deletion. Correct the problem and reopen the popup.
+If the check fails, the extension shows a warning and disables deletion.
+If a chat menu stays open, close it with **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
 
 **All unpinned chats** selects only chats that match the filter and have no pin. Select pinned chats individually.
