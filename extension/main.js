@@ -11,6 +11,7 @@ let tabId;
 let rows = [];
 let lastId;
 let mode = "select";
+let menuReady = false;
 let queue = [];
 let stopping = false;
 let batchId = null;
@@ -51,19 +52,22 @@ function counters() {
   $("count").textContent = "All unpinned chats (" + plain.length + ")";
   $("preview").hidden = mode !== "select" || selected.size !== 1;
   $("review").textContent = "Delete (" + selected.size + ")";
-  $("review").disabled = $("clear").disabled = !selected.size;
+  $("clear").disabled = !selected.size;
+  $("review").disabled = !menuReady || !selected.size;
 }
 
 function render() {
   const select = mode === "select";
   const review = mode === "review";
   const busy = mode === "load" || mode === "delete";
-  $("refresh").disabled = !select;
+  $("refresh").disabled = !select || tabId === undefined;
   $("preview").hidden = true;
-  $("tools").hidden = !select;
+  $("tools").hidden = !select || !menuReady || !rows.length;
   $("load").disabled = !rows.length;
   $("clear").hidden = $("review").hidden = !select;
+  $("review").disabled = !select || !selected.size;
   $("back").hidden = $("confirm").hidden = !review;
+  $("confirm").disabled = !review;
   $("stop").hidden = !busy;
   $("stop").disabled = stopping;
   $("progress").hidden = mode !== "delete";
@@ -78,7 +82,7 @@ function render() {
     const box = document.createElement("input");
     box.type = "checkbox";
     box.checked = selected.has(thread.id);
-    box.disabled = review;
+    box.disabled = review || !menuReady;
     const title = document.createElement("span");
     title.textContent = thread.title;
     title.title = thread.title;
@@ -90,7 +94,7 @@ function render() {
       label.append(pin);
     }
     box.addEventListener("click", event => {
-      if (mode !== "select") return;
+      if (mode !== "select" || !menuReady) return;
       const start = shown.findIndex(t => t.id === lastId);
       const end = shown.indexOf(thread);
       const range = event.shiftKey && start >= 0;
@@ -170,13 +174,17 @@ async function monitor(job) {
   return request("scan");
 }
 
-function displayScan(response) {
+function displayScan(response, opening = false) {
   update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
-  if (response.batch) {
+  if (rows.length && !menuReady) {
+    status("Deletion disabled. Reopen the popup to check the page.", true);
+  } else if (response.batch) {
     const job = response.batch;
     status(resultText(job) + (response.error ? " " + response.error : ""), !!(job.error || response.error));
+  } else if (!rows.length) {
+    status("No chats found. Make sure the history panel is open.", true);
   } else {
-    status(rows.length ? "" : "No chats found. Make sure the history panel is open.");
+    status(opening ? "Page check passed. Delete command found." : "");
   }
 }
 
@@ -199,23 +207,42 @@ function update(next, keepSelection = false) {
   lastId = undefined;
 }
 
-async function refresh() {
+async function checkMenu(thread) {
+  menuReady = false;
+  mode = "preview";
+  render();
+  status("Checking the chat menu…");
+  const result = await request("preview", { thread });
+  if (!result.menuReady) throw new Error("Could not check the menu.");
+  menuReady = true;
+}
+
+async function refresh(opening) {
   mode = "scan";
   render();
-  status("Reading chat history…");
+  showReport(null);
+  status(opening ? "Checking the Google AI Mode page and chat history…" : "Reading chat history…");
+  let response;
   try {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    if (!isAimURL(tab?.url)) throw new Error("Open the history panel in Google AI Mode.");
-    tabId = tab.id;
-    await browser.scripting.executeScript({
-      target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
-    });
-    const response = await request("scan");
+    if (opening) {
+      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (!isAimURL(tab?.url)) throw new Error("Open the history panel in Google AI Mode.");
+      tabId = tab.id;
+      await browser.scripting.executeScript({
+        target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
+      });
+    }
+    response = await request("scan");
+    if (response.batch?.running) response = await monitor(response.batch);
     $("filter").value = "";
-    displayScan(response.batch?.running ? await monitor(response.batch) : response);
+    selected.clear();
+    if (opening && response.rows?.length) await checkMenu(response.rows[0]);
+    if (!opening && response.report?.preview) showReport(null);
+    displayScan(response, opening);
   } catch (error) {
     update([]);
-    status(error.message, true);
+    const result = response?.batch && !response.batch.running ? resultText(response.batch) + " " : "";
+    status(result + "Deletion disabled. " + error.message, true);
   } finally {
     finishMonitoring();
   }
@@ -247,21 +274,18 @@ $("preview").onclick = async () => {
   if (mode !== "select" || selected.size !== 1) return;
   const thread = rows.find(t => selected.has(t.id));
   if (!thread) return;
-  mode = "preview";
-  render();
-  status("Checking the selected chat’s menu…");
   try {
-    const result = await request("preview", { thread });
-    if (!result.menuReady) throw new Error("Could not check the menu.");
-    status("Delete command found. The chat is still in your history. Close the Google menu before deleting.");
+    await checkMenu(thread);
+    status("Delete command found. The chat is still in your history.");
   } catch (error) {
-    status("Menu check failed. No chat was deleted. " + error.message, true);
+    update([]);
+    status("Deletion disabled. " + error.message, true);
   } finally {
     mode = "select";
     render();
   }
 };
-$("refresh").onclick = refresh;
+$("refresh").onclick = () => refresh(false);
 $("load").onclick = () => start("load");
 $("filter").oninput = () => {
   lastId = undefined;
@@ -284,7 +308,7 @@ $("clear").onclick = () => {
   render();
 };
 $("review").onclick = () => {
-  if (!selected.size || mode !== "select") return;
+  if (!menuReady || !selected.size || mode !== "select") return;
   queue = rows.filter(t => selected.has(t.id));
   mode = "review";
   const pins = queue.filter(t => t.pinned).length;
@@ -307,4 +331,4 @@ $("stop").onclick = () => {
   status("Stopping after the current operation…");
   return stopBatch();
 };
-refresh();
+refresh(true);

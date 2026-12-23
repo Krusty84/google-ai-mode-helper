@@ -54,7 +54,15 @@ function fixture(opts = {}) {
     const trigger = node.querySelector("button");
     if (opts.unlinked) trigger.removeAttribute("aria-controls");
     trigger.addEventListener("focus", () => { trigger.focused = true; });
+    let openMenu;
     trigger.onclick = () => {
+      if (openMenu?.isConnected) {
+        log.push("close:" + id);
+        if (opts.stuckMenu) return;
+        openMenu.remove();
+        if (opts.maskMenu) list.parentElement.parentElement.removeAttribute("aria-hidden");
+        return;
+      }
       log.push("menu:" + id);
       if (opts.focusRequired && !trigger.focused) return;
       const menu = document.createElement("div");
@@ -64,6 +72,7 @@ function fixture(opts = {}) {
       menu.lastElementChild.textContent = opts.label || "Удалить";
       if (opts.duplicate) menu.insertAdjacentHTML("beforeend", "<button>Удалить</button>");
       document.body.append(menu);
+      openMenu = menu;
       if (opts.maskMenu) list.parentElement.parentElement.setAttribute("aria-hidden", "true");
       opts.onOpen?.({ node, document, location, menu });
       menu.firstElementChild.onclick = () => log.push("wrong");
@@ -94,7 +103,10 @@ function fixture(opts = {}) {
             if (opts.closeLag) setTimeout(() => list.parentElement.removeAttribute("aria-hidden"), 7);
             else if (opts.modal || opts.dialogLag) list.parentElement.removeAttribute("aria-hidden");
             if (opts.hidePanel) list.parentElement.hidden = true;
-            else if (!opts.stuck) node.remove();
+            else if (!opts.stuck) {
+              node.remove();
+              if (opts.restore) setTimeout(() => list.append(node), 5);
+            }
           }, opts.delay ?? 1);
         };
       };
@@ -293,6 +305,108 @@ async function popup(opts = {}, f = fixture(opts)) {
   return { ...f, get, choose, boxes, selectAll, opened };
 }
 
+test("Opening the popup checks one menu without deleting a chat", async () => {
+  const f = await popup({ immediate: true, maskMenu: true });
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal(f.document.getElementById("menu-a"), null);
+  assert.equal(f.list.children.length, 3);
+  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.equal(f.get("review").disabled, true);
+  f.choose(0);
+  assert.equal(f.get("review").disabled, false);
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a"]);
+});
+
+for (const [name, opts, warning] of [
+  ["a bulk command", { label: "Delete all" }, /delete command/i],
+  ["two delete commands", { duplicate: true }, /Multiple/],
+  ["a disabled command", { onOpen({menu}) { menu.lastElementChild.disabled = true; } }, /unavailable/],
+  ["a menu that stays open", { stuckMenu: true }, /close/i]
+]) test("The page check blocks deletion for " + name, async () => {
+  const f = await popup(opts);
+  assert.ok(f.get("status").classList.contains("warning"));
+  assert.match(f.get("status").textContent, warning);
+  assert.equal(f.get("review").disabled, true);
+  f.get("review").click();
+  assert.equal(f.get("confirm").hidden, true);
+  await f.get("confirm").onclick();
+  assert.equal(f.list.children.length, 3);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("Only reopening the popup repeats the startup check after a failure", async () => {
+  const opts = {};
+  const f = await popup(opts);
+  f.choose(0);
+  opts.label = "Delete all";
+  const reopened = await popup({}, f);
+  assert.ok(reopened.get("status").classList.contains("warning"));
+  assert.equal(reopened.boxes().length, 0);
+  const { rows } = await f.call("scan");
+  assert.ok((await f.call("start", rows)).error);
+  assert.ok((await f.call("delete", rows[1])).error);
+  opts.label = "Delete chat";
+  await reopened.get("refresh").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
+  assert.equal(reopened.boxes().length, 3);
+  assert.ok(reopened.get("status").classList.contains("warning"));
+  assert.equal(reopened.get("review").disabled, true);
+  assert.ok(reopened.boxes().every(box => box.disabled));
+  const recovered = await popup({}, f);
+  assert.equal(recovered.get("status").classList.contains("warning"), false);
+  recovered.choose(0);
+  assert.equal(recovered.get("review").disabled, false);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a", "menu:a", "close:a"]);
+});
+
+test("Refresh reads the list and clears the selection without checking a menu", async () => {
+  const f = await popup();
+  f.selectAll();
+  f.list.firstElementChild.remove();
+  const pending = f.get("refresh").onclick();
+  assert.equal(f.get("review").disabled, true);
+  assert.equal(f.get("confirm").disabled, true);
+  await pending;
+  assert.equal(f.boxes().length, 2);
+  assert.equal(f.get("status").textContent, "");
+  assert.equal(f.get("trace").hidden, true);
+  assert.equal(f.get("review").disabled, true);
+  assert.equal(f.get("review").textContent, "Delete (0)");
+  f.choose(1);
+  assert.equal(f.get("review").disabled, false);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A successful page check cannot authorize a changed command", async () => {
+  const opts = { immediate: true };
+  const f = await popup(opts);
+  f.selectAll();
+  f.get("review").click();
+  opts.label = "Delete all";
+  await f.get("confirm").onclick();
+  assert.ok(f.get("status").classList.contains("warning"));
+  assert.match(f.get("status").textContent, /Could not identify the delete command/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a"]);
+  assert.equal(f.list.children.length, 3);
+});
+
+for (const [name, change] of [
+  ["wrong mode", f => { f.location.href = url.replace("50", "14"); }],
+  ["missing panel", f => f.list.parentElement.parentElement.remove()],
+  ["empty history", f => f.list.replaceChildren()],
+  ["duplicate chat ID", f => f.list.insertAdjacentHTML("beforeend", row("a"))],
+  ["open dialog", f => f.document.body.insertAdjacentHTML("beforeend", '<div role="dialog"></div>')]
+]) test("The page check stops before opening a menu for " + name, async () => {
+  const f = fixture();
+  change(f);
+  const view = await popup({}, f);
+  assert.ok(view.get("status").classList.contains("warning"));
+  assert.equal(view.get("review").disabled, true);
+  assert.deepEqual(f.log, []);
+});
+
 test("общий выбор, отмена подтверждения, ручной выбор закреплённого", async () => {
   const { get, boxes, log, choose, selectAll } = await popup();
   assert.equal(boxes().length, 3);
@@ -304,14 +418,14 @@ test("общий выбор, отмена подтверждения, ручно
   get("review").click();
   assert.equal(boxes().length, 2);
   get("back").click();
-  assert.equal(log.length, 0);
+  assert.deepEqual(log, ["menu:a", "close:a"]);
   choose(1);
   get("review").click();
   assert.match(get("status").textContent, /Pinned chats selected — 1/);
   assert.match(get("status").textContent, /You cannot undo deletion/);
   assert.equal(get("confirm").textContent, "Delete permanently (3)");
   await get("confirm").onclick();
-  assert.deepEqual(log, ["menu:a", "item:a", "confirm:a", "menu:b", "item:b", "confirm:b",
+  assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:b", "item:b", "confirm:b",
     "menu:c", "item:c", "confirm:c"]);
   assert.match(get("status").textContent, /Removed from the list — 3 of 3/);
 });
@@ -325,7 +439,7 @@ test("Shift и остановка после текущего чата", async (
   const run = get("confirm").onclick();
   get("stop").click();
   await run;
-  assert.deepEqual(log, ["menu:a", "item:a", "confirm:a"]);
+  assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
   assert.match(get("status").textContent, /Stopped/);
 });
 
@@ -352,7 +466,7 @@ test("при тайм-ауте очередь не переходит ко вт�
   selectAll();
   get("review").click();
   await get("confirm").onclick();
-  assert.deepEqual(log, ["menu:a", "item:a", "confirm:a"]);
+  assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
   assert.match(get("status").textContent, /Removed from the list — 0/);
 });
 
@@ -417,7 +531,7 @@ test("меню временно скрывает фон через aria-hidden, 
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.equal(f.get("status").textContent, "Removed from the list — 2 of 2.");
-  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a","menu:c","item:c","confirm:c"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a","menu:c","item:c","confirm:c"]);
 });
 
 test("фон скрывается раньше появления диалога", async () => {
@@ -452,7 +566,7 @@ test("проверка меню в окне расширения не нажим
   assert.equal(f.get("preview").hidden, false);
   await f.get("preview").onclick();
   assert.match(f.get("status").textContent, /Delete command found/);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
   assert.equal(f.list.children.length, 3);
   f.choose(2);
   assert.equal(f.get("preview").hidden, true);
@@ -507,7 +621,7 @@ test("A preview reads the selected row without scanning the other titles", async
   Object.defineProperty(other, "innerText", { get() { assert.fail("Unrelated title read"); } });
   const result = await f.call("preview", picked);
   assert.equal(result.menuReady, true, result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("A menu button that appears on focus needs no simulated pointer events", async () => {
@@ -533,7 +647,7 @@ test("A CSS-only hover menu works without changing page styles", async () => {
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.menuReady, true, result.error);
   assert.equal(trigger.getAttribute("style"), null);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 for (const attribute of ["hidden", "aria-hidden", "disabled", "aria-disabled", "inert"]) {
@@ -577,7 +691,7 @@ test("A delayed menu wakes the check before the fallback timer", async () => {
   }, Math.min(ms, 100));
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.menuReady, true, result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("A new duplicate ID blocks deletion while the menu is open", async () => {
@@ -598,7 +712,7 @@ test("меню требует фокуса перед щелчком", async () 
   const f = fixture({focusRequired: true});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.menuReady, true);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("во время анимации обработчик подтверждения ещё недоступен", async () => {
@@ -617,7 +731,7 @@ test("служебный текст значка в пункте меню не �
   }});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.menuReady, true);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 function detachedMenu({ menu, node, document }, tag = true) {
@@ -639,20 +753,17 @@ for (const tagged of [true, false]) test("отдельный пункт Google �
   const f = fixture({onOpen: info => detachedMenu(info, tagged)});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.menuReady, true, result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("при повторном появлении строки после нажатия нет сообщения об успешном удалении", async () => {
-  const f = await popup({onDialog({node}) {
-    const parent = node.parentElement;
-    setTimeout(() => parent.append(node), 12);
-  }});
+  const f = await popup({ restore: true });
   f.context.AIM_CONFIG.ms.settle = 20;
   f.choose(0);
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.match(f.get("status").textContent, /reappeared/);
-  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a"]);
 });
 
 test("реакция на «Удалить» в вынесенном пункте, один клик и одно подтверждение", async () => {
@@ -660,7 +771,7 @@ test("реакция на «Удалить» в вынесенном пункт�
   f.choose(0);
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a"]);
   assert.match(f.get("status").textContent, /Removed from the list — 1 of 1/);
   assert.match(f.get("trace").textContent, /Chat menu → Delete command → Google confirmation → Verify removal/);
   assert.doesNotMatch(f.get("trace").textContent, /Одинаковое|google.com|menu-a/);
@@ -739,14 +850,14 @@ test("пять команд Google с aria-label из команды и назв
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.equal(f.get("status").textContent, "Removed from the list — 1 of 1.");
-  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a"]);
 });
 
 test("проверка пяти команд с заголовком не нажимает кнопку удаления", async () => {
   const f = fixture({unlinked:true, onOpen: info => fiveActions(info, {text:"Delete"})});
   const result = await f.call("preview", (await f.call("scan")).rows[2]);
   assert.equal(result.menuReady, true, result.error);
-  assert.deepEqual(f.log, ["menu:c"]);
+  assert.deepEqual(f.log, ["menu:c", "close:c"]);
 });
 
 for (const [text, label] of [
@@ -771,7 +882,7 @@ test("подзаголовок не входит в имя команды, ка�
   assert.equal(picked.title, title);
   const result = await f.call("preview", picked);
   assert.equal(result.menuReady, true, result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 for (const [text, title, label] of [
@@ -795,7 +906,7 @@ test("диагностика пяти команд не содержит наз�
   assert.match(result.error, /New items — 5/);
   assert.match(result.error, /deleteButton.*text ✓.*aria ≠/);
   assert.doesNotMatch(JSON.stringify(result), /секрет|example.com|Одинаковое название|thread-id/);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("при смене aria-label между проверкой и нажатием удаление отменяется", async () => {
@@ -819,18 +930,19 @@ async function waitForJob(f) {
 }
 
 test("закрытие окна и скрытие вкладки во время меню не прерывают очередь", async () => {
-  const f = fixture({ onOpen({document}) { document.hidden = true; } });
+  const opts = { onOpen({document}) { document.hidden = true; } };
+  const f = fixture(opts);
   const { rows } = await f.call("scan");
   const started = await f.call("start", [rows[0], rows[2]]);
   assert.ok(started.batch.running);
-  await wait(90);
-  const { batch } = await f.call("report");
+  const batch = await waitForJob(f);
   assert.equal(batch.running, false);
   assert.equal(batch.done, 2, batch.error);
   assert.equal(batch.error, "");
   assert.equal(f.document.hidden, true);
   assert.deepEqual(f.log, ["menu:a","item:a","confirm:a","menu:c","item:c","confirm:c"]);
   f.document.hidden = false;
+  delete opts.onOpen;
   const reopened = await popup({}, f);
   assert.match(reopened.get("status").textContent, /Removed from the list — 2 of 2/);
   assert.equal(reopened.boxes().length, 1);
@@ -883,7 +995,7 @@ test("повторное открытие во время диалога вос�
   await reopened.get("stop").onclick();
   await reopened.opened;
   assert.match(reopened.get("status").textContent, /Stopped.*1 of 3/);
-  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a"]);
+  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a", "menu:b", "close:b"]);
 });
 
 test("очередь принимает только уникальные ID и неизменённые записи", async () => {

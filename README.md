@@ -28,14 +28,20 @@ Use Firefox 140 or later on a desktop computer. You can load the source files wi
 
 1. Open [Google AI Mode](https://www.google.com/search?udm=50) and expand the history panel.
 2. Open **Google AI Mode Helper** from the Firefox toolbar or the Extensions menu.
-3. Compare the list with the history panel. To load more chats, click **Load all**.
+3. Wait for the page check. Compare the list with the history panel. To load more chats, click **Load all**.
 4. Use **Search by title** to filter the list. For duplicate titles, check the chat contents in Google and compare the row order.
 5. Select a chat. To select a range, hold **Shift** and click the last chat in the range.
 6. Click **Delete**. Check the full list, including chats hidden by the filter.
 7. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
+Each time you open the popup, the extension checks the page and the history panel.
+It opens the first chat menu and looks for one active command to delete that chat. It closes the menu without selecting a command.
+If the check fails, the extension shows a warning and disables deletion. Correct the problem and reopen the popup.
+After you confirm deletion, the extension checks the command again for each selected chat.
+
 **All unpinned chats** selects only chats that match the filter and have no pin. Select pinned chats individually.
-A filter change keeps your selection. A manual refresh or closing the popup clears an unconfirmed selection.
+A filter change keeps your selection. **Refresh list** updates the list without opening a chat menu.
+Refreshing the list or closing the popup clears an unconfirmed selection.
 
 Loading stops after three attempts without new chats or 80 steps. Slow loading can limit the list.
 If Google replaces rows while you load more chats, check the list again.

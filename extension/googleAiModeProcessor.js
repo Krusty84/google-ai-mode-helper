@@ -35,7 +35,7 @@
   }
 
   function panel() {
-    return findPanel() || fail("Open the Google AI Mode history panel and refresh the list.");
+    return findPanel() || fail("Open the Google AI Mode history panel and reopen the popup.");
   }
 
   function readRow(row) {
@@ -189,20 +189,21 @@
     check();
     if (button() !== trigger || !canOpen(trigger) || dialogs().length) fail(changed);
 
-    const previous = new Set(all(document, c.menu + ", " + c.directItem).filter(visible));
+    const menuParts = c.menu + ", " + c.directItem;
+    const previous = new Set(all(document, menuParts).filter(visible));
+    const fresh = el => !previous.has(el) && visible(el);
     const controls = () => trigger.getAttribute(attr.controls);
     const original = controls();
     if (original && visible(document.getElementById(original))) fail("Close the open menu first.");
     report("Chat menu");
     trigger.click();
 
-    let items;
+    let openedMenu, items;
     function locate() {
       check(true);
       if (!row.contains(trigger) || (original && controls() !== original)) fail(changed);
       const id = controls();
       const linked = id && document.getElementById(id);
-      const fresh = el => !previous.has(el) && visible(el);
       const menu = linked || only(innermost(all(document, c.menu).filter(fresh)));
       if (menu) {
         if (!fresh(menu)) return;
@@ -214,6 +215,7 @@
         if (!roots.length) return;
         items = innermost([...new Set(roots.flatMap(el => [el, ...all(el, c.menuItem)]))].filter(fresh));
       }
+      openedMenu = menu;
       const item = only(items.filter(el => inspect(el).match));
       if (!item) return;
       const owner = item.closest(c.row);
@@ -222,16 +224,29 @@
       return item;
     }
 
-    const item = await wait(locate, c.ms.menu, () => items
-      ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items, inspect)
-      : "Google did not open a menu after the click on ⋮.");
-    await sleep(c.ms.menuReady);
-    if (locate() !== item) fail(changed);
-    if (preview) return;
-    report("Delete command");
-    const menuDialogs = new Set(dialogs());
-    press(item);
-    return menuDialogs;
+    try {
+      const item = await wait(locate, c.ms.menu, () => items
+        ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items, inspect)
+        : "Google did not open a menu after the click on ⋮.");
+      await sleep(c.ms.menuReady);
+      if (locate() !== item) fail(changed);
+      if (preview) return;
+      report("Delete command");
+      const menuDialogs = new Set(dialogs());
+      press(item);
+      return menuDialogs;
+    } finally {
+      // Close only the menu that this check opened, even if its command was invalid.
+      if (preview && items && (visible(openedMenu) || items.some(visible))) {
+        check(true);
+        if (button() !== trigger || trigger.closest(c.disabled) || (original && controls() !== original)) fail(changed);
+        trigger.click();
+        await wait(() => visible(row) && !visible(openedMenu) && !items.some(visible) &&
+          !dialogs().length && !all(document, menuParts).some(fresh),
+          c.ms.menu, "Close the Google menu and reopen the popup.");
+        check();
+      }
+    }
   }
 
   function expandHistory() {
@@ -262,7 +277,7 @@
       const row = root && selectedRow(root, expected.id);
       if (visible(row)) return { root, row };
       if (!expanded) expanded = expandHistory();
-    }, c.ms.panel, "The selected chat is unavailable. Expand the history panel and refresh the list.");
+    }, c.ms.panel, "The selected chat is unavailable. Expand the history panel and reopen the popup.");
 
     // A modal can hide the panel from assistive technology while the row stays on screen.
     function check(overlay = false) {
@@ -428,6 +443,9 @@
     }
     if (message.op === "scan" && batch?.running) return { batch: progress(), report: last };
     if (busy) return { error: "Wait for the current operation to finish.", report: last };
+    if ((message.op === "start" || message.op === "delete") && last?.preview && last.state === "stopped") {
+      return { error: "Reopen the popup to check the Google AI Mode page." };
+    }
     if (message.op === "start" || message.op === "load") {
       try { return startBatch(message); }
       catch (error) { return { error: error.message }; }
