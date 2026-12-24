@@ -9,6 +9,7 @@ const $ = id => document.getElementById(id);
 const selected = new Set();
 let tabId;
 let rows = [];
+let activeId;
 let lastId;
 let mode = "select";
 let menuReady = false;
@@ -163,6 +164,7 @@ async function monitor(job) {
 }
 
 function displayScan(response, opening = false) {
+  activeId = response.activeId;
   update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
   if (response.batch?.kind === "export") {
     const job = response.batch;
@@ -174,7 +176,7 @@ function displayScan(response, opening = false) {
     const job = response.batch;
     status(resultText(job) + (response.error ? " " + response.error : ""), !!(job.error || response.error));
   } else if (!rows.length) {
-    status("No chats found. Make sure the history panel is open.", true);
+    status("No chats found in the Google AI Mode history panel.", true);
   } else {
     status(opening ? "Page check passed. Delete command found." : "");
   }
@@ -217,7 +219,7 @@ async function refresh(opening) {
   try {
     if (opening) {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!isAimURL(tab?.url)) throw new Error("Open the history panel in Google AI Mode.");
+      if (!isAimURL(tab?.url)) throw new Error("Open Google AI Mode.");
       tabId = tab.id;
       await browser.scripting.executeScript({
         target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
@@ -256,7 +258,9 @@ async function start(kind) {
       const files = queue.length > 1 ? ["jszip.min.js", "googleAiModeExport.js"] : ["googleAiModeExport.js"];
       await browser.scripting.executeScript({ target: { tabId }, files });
     }
-    const { batch } = await request(deleting ? "start" : kind, { threads: queue });
+    const { batch } = deleting
+      ? await request("start", { threads: queue, activeId })
+      : await request(kind, { threads: queue });
     if (!batch) throw new Error("Could not start the queue.");
     displayScan(await monitor(batch));
   } catch (error) {
@@ -294,6 +298,7 @@ $("clear").onclick = () => {
 $("review").onclick = () => {
   if (!menuReady || !selected.size || mode !== "select") return;
   queue = rows.filter(t => selected.has(t.id));
+  if (activeId) queue.sort((a, b) => (a.id === activeId) - (b.id === activeId));
   mode = "review";
   const pins = queue.filter(t => t.pinned).length;
   status((pins ? "Pinned chats selected — " + pins + ". " : "") +

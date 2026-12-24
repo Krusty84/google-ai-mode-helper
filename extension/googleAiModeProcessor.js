@@ -72,6 +72,31 @@
     return [...scan(root).values()].map(({ id, title, pinned }) => ({ id, title, pinned }));
   }
 
+  function checkEntry(entries, { id, title, pinned }) {
+    const current = entries.get(id);
+    if (!current || current.title !== title || current.pinned !== pinned) fail(changed);
+  }
+
+  function activeIds() {
+    const threads = all(document, c.thread).filter(el => el.closest(c.panel) && visible(el));
+    const active = threads.filter(el => el.matches(c.activeThread) || el.closest(c.row)?.matches(c.activeThread));
+    if (active.length) return new Set(active.map(el => el.getAttribute(attr.id).trim()));
+    const route = new URL(location.href).searchParams.get("mtid");
+    if (route) return new Set([route]);
+    return new Set(threads.filter(el => el.matches(c.activeThreadClass)).map(el => el.getAttribute(attr.id).trim()));
+  }
+
+  function activeChatId() {
+    const ids = activeIds();
+    if (!ids.size) {
+      for (const el of all(document, "[data-session-thread-id]").filter(visible)) {
+        const id = el.getAttribute("data-session-thread-id").trim();
+        if (id) ids.add(id);
+      }
+    }
+    return ids.size === 1 ? [...ids][0] : null;
+  }
+
   function actionText(el) {
     let text = norm(el.innerText || el.textContent);
     // Icon text can be part of the button's textContent.
@@ -264,22 +289,37 @@
   }
 
   function expandHistory() {
-    const button = only(all(document, c.expand).filter(el => {
+    const button = only(all(document, c.expand + ", " + c.openSidebar).filter(el => {
       if (!ready(el) || el.closest(c.row)) return false;
       const id = el.getAttribute(attr.controls);
-      const target = id && document.getElementById(id);
-      return target && target.matches(c.panel) && !visible(target);
-    })) || only(all(document, c.openSidebar).filter(el => ready(el) && !el.closest(c.row)));
+      if (id === null) {
+        // The ordinary Google home page can have the same sidebar button.
+        return el.getAttribute("aria-expanded") !== "true" && document.querySelector(c.panel);
+      }
+      const target = document.getElementById(id);
+      // Google can create the history panel only after the first click.
+      return target ? target.matches(c.panel) && !visible(target) : id === c.panelId;
+    }));
     if (!button) return false;
     press(button);
     return true;
   }
 
+  function withoutThread(href) {
+    const url = new URL(href);
+    if (url.searchParams.getAll("mtid").length > 1) fail(changed);
+    url.searchParams.delete("mtid");
+    return url.href;
+  }
+
   async function processThread(expected, preview, report, job = null) {
     const href = job ? job.href : location.href;
-    function context() {
+    const active = job?.activeId === expected.id;
+    function context(verifying = false) {
       if (job ? job.invalidated : document.hidden) fail(changed);
-      if (location.href !== href || !isAimURL(href)) fail(changed);
+      if (!isAimURL(href)) fail(changed);
+      if (location.href === href) return;
+      if (!verifying || !active || withoutThread(location.href) !== withoutThread(href)) fail(changed);
     }
 
     report("Find chat");
@@ -307,15 +347,17 @@
     const menuDialogs = await useChatMenu(row, check, inspect, report, preview);
     if (preview) return;
 
+    // Removing the open chat can reset mtid and rebuild the history panel.
     function removed() {
-      context();
-      if (row.isConnected || dialogs().length || !visible(root) || findPanel() !== root) return false;
-      return !all(root, c.thread).some(el => el.getAttribute(attr.id)?.trim() === expected.id);
+      context(true);
+      if (row.isConnected || dialogs().length) return false;
+      const current = findPanel();
+      if (!current || (!active && current !== root)) return false;
+      return !all(current, c.thread).some(el => el.getAttribute(attr.id)?.trim() === expected.id);
     }
 
     let sawDialog = false;
     function findConfirm() {
-      context();
       const dialog = only(dialogs().filter(el => !menuDialogs.has(el)));
       if (!dialog) return removed();
       sawDialog = true;
@@ -341,7 +383,7 @@
       await sleep(Math.min(c.ms.poll, Math.max(0, deadline - Date.now())));
       if (!removed()) fail("The chat reappeared or the list changed. Check your history.");
     } while (Date.now() < deadline);
-    return snapshot(root);
+    return snapshot();
   }
 
   async function more() {
@@ -410,15 +452,6 @@
     if (!entry || entry.id !== expected.id) fail("Chat not in the history panel. Refresh the list.");
     if (norm(entry.title) !== norm(expected.title)) fail("Chat title changed. Refresh the list.");
 
-    function activeIds() {
-      const threads = all(document, c.thread).filter(el => el.closest(c.panel) && visible(el));
-      const active = threads.filter(el => el.matches(c.activeThread) || el.closest(c.row)?.matches(c.activeThread));
-      if (active.length) return new Set(active.map(el => el.getAttribute(attr.id).trim()));
-      const route = new URL(location.href).searchParams.get("mtid");
-      if (route) return new Set([route]);
-      return new Set(threads.filter(el => el.matches(c.activeThreadClass)).map(el => el.getAttribute(attr.id).trim()));
-    }
-
     const { shown } = AIM_EXPORT;
     let reason;
     function current() {
@@ -454,7 +487,8 @@
       const link = entry.thread.closest("a[href]");
       if (link) {
         const url = new URL(link.getAttribute("href"), location.href);
-        if (!isAimURL(url.href) || url.origin !== new URL(location.href).origin || link.target === "_blank") {
+        if (!isAimURL(url.href) || !c.paths.includes(url.pathname) ||
+            url.origin !== new URL(location.href).origin || link.target === "_blank") {
           fail("The link does not open in this Google AI Mode tab.");
         }
       }
@@ -518,11 +552,17 @@
         if (job.stopping) break;
         if (job.invalidated || job.href !== location.href) fail(changed);
         last = { preview: false, steps: [], state: "running" };
+        const remaining = thread.id === job.activeId ? scan(panel()) : null;
+        remaining?.delete(thread.id);
         const rows = await processThread(thread, false, record, job);
         const returned = rows.filter(t => completed.has(t.id));
         if (returned.length) {
           job.done -= returned.length;
           fail("The chat reappeared. Check your history.");
+        }
+        if (remaining) {
+          if (remaining.size !== rows.length) fail(changed);
+          for (const entry of rows) checkEntry(remaining, entry);
         }
         completed.add(thread.id);
         job.done++;
@@ -535,6 +575,7 @@
     } finally {
       job.running = false;
       job.href = null;
+      job.activeId = null;
       busy = false;
     }
   }
@@ -546,10 +587,7 @@
     const seen = new Set();
     return threads.map(({ id, title, pinned }) => {
       if (!id || seen.has(id)) fail(changed);
-      if (available) {
-        const current = available.get(id);
-        if (!current || current.title !== title || current.pinned !== pinned) fail(changed);
-      }
+      if (available) checkEntry(available, { id, title, pinned });
       seen.add(id);
       return { id, title, pinned };
     });
@@ -559,9 +597,12 @@
     if (!isAimURL(location.href) || document.hidden) fail("Switch to the Google AI Mode tab.");
     const kind = message.op === "start" ? "delete" : message.op;
     const items = kind === "load" ? [] : selection(message.threads, kind);
+    const activeId = kind === "delete" ? activeChatId() : null;
+    if (kind === "delete" && message.activeId !== undefined && message.activeId !== activeId) fail(changed);
+    if (activeId) items.sort((a, b) => (a.id === activeId) - (b.id === activeId));
     if (kind !== "export") last = null;
     batch = {
-      id: ++serial, kind, href: location.href, running: true, stopping: false,
+      id: ++serial, kind, href: location.href, activeId, running: true, stopping: false,
       invalidated: false, done: 0, total: items.length, error: ""
     };
     if (kind === "export") batch.skipped = [];
@@ -600,11 +641,14 @@
       if (message.op === "more") return { rows: await more() };
       if (message.op !== "scan") fail("Unknown command.");
       if (message.opening && !document.hidden && !dialogs().length) {
-        if (!findPanel()) expandHistory();
-        // The panel can appear before its rows. An empty history is valid.
-        await wait(() => findPanel()?.querySelector(c.thread), c.ms.panel);
+        let expanded = false;
+        await wait(() => {
+          const root = findPanel();
+          if (root) return all(root, c.row).some(row => visible(row) && readRow(row));
+          if (!expanded && !document.hidden && !dialogs().length) expanded = expandHistory();
+        }, c.ms.panel);
       }
-      return { rows: snapshot(), report: last, batch: progress() };
+      return { rows: snapshot(), activeId: activeChatId(), report: last, batch: progress() };
     } catch (error) {
       if (operation) last.state = "stopped";
       const step = operation && last.steps.at(-1);

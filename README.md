@@ -63,9 +63,9 @@ Open the Markdown file and check both files in the ZIP archive. On iPad, test to
 
 ## How to use
 
-1. Open [Google AI Mode](https://www.google.com/search?udm=50) and expand the history panel.
-2. Open **Google AI Mode Helper** from the browser toolbar or the Extensions menu.
-3. Wait for the page check. Compare the list with the history panel. To load more chats, click **Load all**.
+1. Open [Google AI Mode](https://www.google.com/search?udm=50). You can start without a question or an open chat.
+2. Open **Google AI Mode Helper** from the browser toolbar or the Extensions menu. It opens the history panel if it can identify the button.
+3. Wait for the page check. If the panel stays closed, open it and reopen the extension. To load more chats, click **Load all**.
 4. Use **Search by title** to filter the list. For duplicate titles, check the chat contents in Google and compare the row order.
 5. Select a chat. To select a range with a keyboard, hold **Shift** and click the last chat in the range. On iPad, tap each chat that you want.
 6. Check the number of selected chats. The selection includes chats hidden by the filter.
@@ -81,6 +81,7 @@ For one selected chat, the browser downloads a `.md` file. For multiple selectio
 ### Delete selected chats
 
 1. Click **Delete**. Check the full list, including chats hidden by the filter.
+   If you select the open chat, the extension puts it last in the list and deletes it last.
 2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
 Each time you open the popup, the extension checks the page and the history panel.
@@ -116,8 +117,8 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 
 | Configuration fields | What to check |
 | --- | --- |
-| `origins`, `paths`, `mode` | Check the URL and the mode parameter. If Google omits `udm`, check for the AI Mode panel. |
-| `panel`, `row`, `expand` | Find the innermost history panel and its rows. The expand button must refer to the panel through `aria-controls`. |
+| `origins`, `paths`, `startPaths`, `mode` | Check the URL and the mode parameter. The extension can read history on a start page. Chat links must use a search path. |
+| `panel`, `panelId`, `row`, `expand`, `openSidebar` | Check the history panel and its rows. Before Google creates the panel, only a button with its exact ID in `aria-controls` can open it. |
 | `thread`, `title`, `attributes.id` | Check for a unique ID and the full title without a subtitle. The first line is the fallback title. |
 | `activeThread`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
 | `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |

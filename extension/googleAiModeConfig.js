@@ -24,11 +24,14 @@ globalThis.AIM_CONFIG = {
     "tl", "tm", "tn", "to", "tt", "vu", "ws"
   ].flatMap(suffix => [`https://google.${suffix}`, `https://www.google.${suffix}`]),
   paths: ["/search", "/search/"],
+  startPaths: ["/", "/webhp"],
   mode: { parameter: "udm", value: "50" },
 
   panel: '[data-xid="aim-threads-view"], #aim-lhs-panel-threads-view-container',
+  panelId: "aim-lhs-panel-threads-view-container",
   expand: ':is(button, [role="button"])[aria-controls][aria-expanded="false"]',
-  openSidebar: '[data-xid="m3fCN"]:has(#aim-lhs-panel-threads-view-container) button[jsname="JIu0P"][aria-label]:not([aria-controls])',
+  openSidebar: '[data-xid="m3fCN"]:has(#aim-lhs-panel-threads-view-container) button[jsname="JIu0P"][aria-label]:not([aria-controls]), ' +
+    '[data-lhsb="rail"] button[data-lhsb="open"][aria-label]:not([aria-controls])',
   row: 'li, [role="listitem"]',
   thread: "[data-thread-id]",
   activeThread: '[aria-current="page"], [aria-current="true"], [aria-selected="true"]',
@@ -73,7 +76,7 @@ globalThis.isAimURL = function (href) {
     const url = new URL(href);
     const modes = url.searchParams.getAll(c.mode.parameter);
     // Google can drop udm during navigation. The driver also checks for the AI Mode panel.
-    return c.origins.includes(url.origin) && c.paths.includes(url.pathname) &&
+    return c.origins.includes(url.origin) && (c.paths.includes(url.pathname) || c.startPaths.includes(url.pathname)) &&
       (!modes.length || (modes.length === 1 && modes[0] === c.mode.value));
   } catch {
     return false;

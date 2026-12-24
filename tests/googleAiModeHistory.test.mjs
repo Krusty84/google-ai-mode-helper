@@ -35,7 +35,7 @@ function fixture(opts = {}) {
   const list = document.querySelector("section");
   Element.prototype.getClientRects = function () { return this.hidden ? [] : [{}]; };
   Element.prototype.scrollIntoView = () => {};
-  const location = { href: url };
+  const location = { href: opts.href || url };
   let handle;
   const context = vm.createContext({
     URL, document, location, window: document.defaultView, setTimeout, clearTimeout,
@@ -85,7 +85,10 @@ function fixture(opts = {}) {
         log.push("item:" + id);
         menu.remove();
         if (opts.maskMenu) list.parentElement.parentElement.removeAttribute("aria-hidden");
-        if (opts.immediate) return node.remove();
+        if (opts.immediate) {
+          node.remove();
+          return opts.onRemoved?.({ id, list, location, document });
+        }
         if (opts.dialogLag) {
           list.parentElement.setAttribute("aria-hidden", "true");
           setTimeout(openDialog, 6);
@@ -109,6 +112,7 @@ function fixture(opts = {}) {
             if (opts.hidePanel) list.parentElement.hidden = true;
             else if (!opts.stuck) {
               node.remove();
+              opts.onRemoved?.({ id, list, location, document });
               if (opts.restore) setTimeout(() => list.append(node), 5);
             }
           }, opts.delay ?? 1);
@@ -145,7 +149,8 @@ test("допустимые адреса, защита от подмены дом
     "https://www.google.co.uk.example/search?udm=50", "https://www.google.zz/search?udm=50",
     "https://mail.google.de/search?udm=50", "https://google.de:8443/search?udm=50",
     "http://www.google.co.jp/search?udm=50", "https://notgoogle.de/search?udm=50",
-    "https://www.google.com/search?udm=14", url + "&udm=2", url.replace("https:", "http:"),
+    "https://www.google.com/search?udm=14", "https://google.com/?udm=2", "https://www.google.com/webhp?udm=50&udm=50",
+    "https://google.com/webhp-more", "https://google.com.evil.example/", url + "&udm=2", url.replace("https:", "http:"),
     url.replace("search", "searching"), "about:debugging"]) assert.equal(f.context.isAimURL(href), false);
   f.location.href = "https://www.google.com/search?q=cat";
   f.list.parentElement.parentElement.remove();
@@ -521,6 +526,16 @@ test("Export does not click a menu command or leave Google AI Mode", async () =>
   assert.equal(f.downloads.length, 0);
 });
 
+test("Export does not follow a home page link as a chat link", async () => {
+  const f = await popup({}, exportFixture());
+  f.list.firstElementChild.querySelector("a").setAttribute("href", "/");
+  f.list.lastElementChild.querySelector("a").setAttribute("href", "/webhp?aep=11");
+  f.selectAll();
+  await f.get("export").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal(f.downloads.length, 0);
+});
+
 test("Export waits for a new answer if Google copies the old turn before the next one loads", async () => {
   const opts = { open(main, id) {
     main.innerHTML = main.innerHTML;
@@ -730,6 +745,94 @@ test("Opening the popup expands the Google sidebar and waits for the chats", asy
   const view = await popup({}, f);
   assert.deepEqual(f.log, ["expand", "menu:a", "close:a"]);
   assert.equal(view.boxes().length, 3);
+});
+
+for (const href of ["https://google.com/", "https://www.google.com/webhp?aep=11", "https://www.google.com/search?udm=50"])
+test("Select and delete from a collapsed history without opening a chat at " + href, async () => {
+  const f = fixture({ href });
+  const panel = f.list.parentElement.parentElement;
+  for (const link of f.list.querySelectorAll("a")) link.onclick = () => f.log.push("opened");
+  panel.remove();
+  const button = f.document.createElement("button");
+  button.setAttribute("aria-controls", panel.id);
+  button.setAttribute("aria-expanded", "false");
+  button.onclick = () => {
+    f.log.push("expand");
+    setTimeout(() => f.document.body.append(panel), 5);
+  };
+  setTimeout(() => f.document.body.append(button), 5);
+  const view = await popup({}, f);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a"], view.get("status").textContent);
+  assert.deepEqual(view.boxes().map(box => box.checked), [false, false, false]);
+  view.choose(0);
+  view.choose(2);
+  view.get("review").click();
+  assert.equal(f.list.children.length, 3);
+  await view.get("confirm").onclick();
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:c", "item:c", "confirm:c"]);
+  assert.equal(f.list.querySelector("a").getAttribute("data-thread-id"), "b");
+  assert.match(view.get("status").textContent, /Removed from the list — 2 of 2/);
+});
+
+test("An open history on the Google home page stays open while rows load", async () => {
+  const f = fixture({ href: "https://www.google.com/" });
+  const panel = f.list.parentElement.parentElement;
+  const button = f.document.createElement("button");
+  button.setAttribute("aria-controls", panel.id);
+  button.setAttribute("aria-expanded", "false");
+  button.onclick = () => f.log.push("wrong");
+  f.document.body.append(button);
+  for (const row of f.list.children) row.hidden = true;
+  setTimeout(() => { for (const row of f.list.children) row.hidden = false; }, 5);
+  const view = await popup({}, f);
+  assert.equal(view.boxes().length, 3);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("Two controls for a collapsed history do not authorize a click", async () => {
+  const f = fixture({ href: "https://google.com/" });
+  const panel = f.list.parentElement.parentElement;
+  panel.hidden = true;
+  for (let i = 0; i < 2; i++) {
+    const button = f.document.createElement("button");
+    button.setAttribute("aria-controls", panel.id);
+    button.setAttribute("aria-expanded", "false");
+    button.onclick = () => f.log.push("wrong");
+    f.document.body.append(button);
+  }
+  const view = await popup({}, f);
+  assert.match(view.get("status").textContent, /Multiple elements/);
+  assert.equal(view.get("review").disabled, true);
+  assert.deepEqual(f.log, []);
+});
+
+test("The home page sidebar opens only when the AI Mode panel is present", async () => {
+  const f = fixture({ href: "https://google.com/" });
+  const panel = f.list.parentElement.parentElement;
+  panel.hidden = true;
+  f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open sidebar"></button>' +
+    '<button data-lhsb="new" aria-label="New chat"></button></div>');
+  f.document.querySelector('[data-lhsb="new"]').onclick = () => f.log.push("wrong");
+  f.document.querySelector('[data-lhsb="open"]').onclick = () => {
+    f.log.push("expand");
+    panel.hidden = false;
+  };
+  const view = await popup({}, f);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a"]);
+  assert.equal(view.boxes().length, 3);
+});
+
+test("The ordinary Google home page cannot authorize a sidebar click", async () => {
+  const f = fixture({ href: "https://www.google.com/" });
+  f.list.parentElement.parentElement.remove();
+  f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open sidebar"></button>' +
+    '<button data-lhsb="new" aria-label="New chat"></button></div>' +
+    '<button aria-controls="unrelated" aria-expanded="false"></button>');
+  f.document.body.addEventListener("click", () => f.log.push("wrong"));
+  const view = await popup({}, f);
+  assert.equal(view.get("review").disabled, true);
+  assert.match(view.get("status").textContent, /history panel/);
+  assert.deepEqual(f.log, []);
 });
 
 test("A missing history panel does not show the previous menu failure", async () => {
@@ -1343,6 +1446,130 @@ async function waitForJob(f) {
   }
   assert.fail("Очередь не завершилась");
 }
+
+test("Review and delete the open chat last, even with duplicate titles", async () => {
+  const f = fixture({ onRemoved({ id, location }) {
+    if (id === "b") location.href = url;
+  }});
+  f.location.href = url + "&mtid=b";
+  const view = await popup({ json: true }, f);
+  view.selectAll();
+  view.choose(1);
+  view.get("review").click();
+  assert.ok(view.get("list").lastElementChild.querySelector("em"), "Pinned B should be last");
+  await view.get("confirm").onclick();
+  assert.deepEqual(f.log.filter(s => s.startsWith("confirm:")), ["confirm:a", "confirm:c", "confirm:b"]);
+  assert.match(view.get("status").textContent, /Removed from the list — 3 of 3/);
+});
+
+for (const [active, selected, order] of [
+  ["a", "abc", "bca"], ["b", "abc", "acb"], ["c", "abc", "abc"],
+  ["b", "ac", "ac"], ["b", "b", "b"]
+]) test("Delete " + selected + " with open chat " + active, async () => {
+  const f = fixture({ onRemoved({ id, list, location }) {
+    if (id !== active) return;
+    const root = list.parentElement;
+    root.replaceWith(root.cloneNode(true));
+    if (selected === "b") location.href = url + "&mtid=c";
+  }});
+  f.list.querySelector('[data-thread-id="' + active + '"]').setAttribute("aria-current", "page");
+  const { rows } = await f.call("scan");
+  await f.call("start", rows.filter(t => selected.includes(t.id)));
+  const job = await waitForJob(f);
+  assert.deepEqual(f.log.filter(s => s.startsWith("confirm:")), [...order].map(id => "confirm:" + id));
+  assert.equal(job.error, "");
+  assert.equal(job.done, selected.length);
+  assert.deepEqual(Array.from((await f.call("scan")).rows, t => t.id), [..."abc"].filter(id => !selected.includes(id)));
+});
+
+test("Use the session ID when the open chat has no sidebar or URL marker", async () => {
+  const f = fixture({ immediate: true, onRemoved({ id, location }) {
+    if (id === "a") location.href = url + "&mtid=b";
+  }});
+  f.document.querySelector("main").setAttribute("data-session-thread-id", "a");
+  const view = await popup({}, f);
+  view.selectAll();
+  view.get("review").click();
+  await view.get("confirm").onclick();
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:c", "item:c", "menu:a", "item:a"]);
+  assert.match(view.get("status").textContent, /Removed from the list — 2 of 2/);
+});
+
+test("Stopping after the first deletion leaves the open chat in the list", async () => {
+  const f = fixture();
+  f.location.href = url + "&mtid=a";
+  const { batch } = await f.call("start", (await f.call("scan")).rows);
+  await f.call("stop", batch.id);
+  assert.equal((await waitForJob(f)).done, 1);
+  assert.deepEqual(f.log, ["menu:b", "item:b", "confirm:b"]);
+});
+
+test("A different open chat after review cancels the batch before the first deletion", async () => {
+  const f = fixture();
+  f.location.href = url + "&mtid=a";
+  const view = await popup({}, f);
+  view.selectAll();
+  view.get("review").click();
+  f.location.href = url + "&mtid=c";
+  await view.get("confirm").onclick();
+  assert.match(view.get("status").textContent, /history changed/);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A change of mtid during a background deletion still stops the batch", async () => {
+  const f = fixture({ onRemoved({ location }) { location.href = url; } });
+  f.location.href = url + "&mtid=b";
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.match(job.error, /history changed/);
+  assert.equal(job.done, 0);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
+});
+
+test("A previous deletion is no longer counted if its row returns after the open chat", async () => {
+  const f = fixture({ onRemoved({ id, list, location }) {
+    if (id !== "b") return;
+    location.href = url;
+    list.insertAdjacentHTML("beforeend", row("a"));
+  }});
+  f.location.href = url + "&mtid=b";
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1);
+  assert.match(job.error, /reappeared/);
+});
+
+test("Navigation after deleting the open chat leaves only its result unconfirmed", async () => {
+  const f = fixture({ onRemoved({ id, document }) {
+    if (id === "b") document.defaultView.dispatchEvent(new document.defaultView.Event("pagehide"));
+  }});
+  f.location.href = url + "&mtid=b";
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 2);
+  assert.ok(job.error);
+  assert.deepEqual(f.log.filter(s => s.startsWith("confirm:")), ["confirm:a", "confirm:c", "confirm:b"]);
+});
+
+for (const [name, change] of [
+  ["another search", ({ location }) => { location.href = url.replace("radio", "tv"); }],
+  ["a missing unselected chat", ({ list }) => list.firstElementChild.remove()],
+  ["a renamed chat", ({ list }) => { list.querySelector("a").textContent = "Changed"; }],
+  ["a restored chat", ({ list }) => list.insertAdjacentHTML("beforeend", row("b", true))]
+]) test("Do not confirm removal of the open chat with " + name, async () => {
+  const f = fixture({ onRemoved(info) {
+    info.location.href = url;
+    change(info);
+    const root = info.list.parentElement;
+    root.replaceWith(root.cloneNode(true));
+  }});
+  f.location.href = url + "&mtid=b";
+  await f.call("start", [(await f.call("scan")).rows[1]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.ok(job.error);
+  assert.deepEqual(f.log, ["menu:b", "item:b", "confirm:b"]);
+});
 
 test("закрытие окна и скрытие вкладки во время меню не прерывают очередь", async () => {
   const opts = { onOpen({document}) { document.hidden = true; } };
