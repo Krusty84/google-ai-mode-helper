@@ -30,8 +30,9 @@ globalThis.AIM_CONFIG = {
   panel: '[data-xid="aim-threads-view"], #aim-lhs-panel-threads-view-container',
   panelId: "aim-lhs-panel-threads-view-container",
   expand: ':is(button, [role="button"])[aria-controls][aria-expanded="false"]',
-  openSidebar: '[data-xid="m3fCN"]:has(#aim-lhs-panel-threads-view-container) button[jsname="JIu0P"][aria-label]:not([aria-controls]), ' +
-    '[data-lhsb="rail"] button[data-lhsb="open"][aria-label]:not([aria-controls])',
+  sidebar: '[data-xid="m3fCN"]',
+  openSidebar: 'button[jsname="JIu0P"][aria-label]:not([aria-controls])',
+  openRail: '[data-lhsb="rail"] button[data-lhsb="open"][aria-label]:not([aria-controls])',
   row: 'li, [role="listitem"]',
   thread: "[data-thread-id]",
   activeThread: '[aria-current="page"], [aria-current="true"], [aria-selected="true"]',
@@ -64,7 +65,7 @@ globalThis.AIM_CONFIG = {
   deleteMarker: '[data-id="deleteButton"]',
 
   ms: {
-    poll: 100, progress: 350, panel: 3000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
+    poll: 100, progress: 350, panel: 3000, sidebar: 6000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
     menuReady: 120, confirmReady: 250, settle: 1600, load: 1000, chat: 20000, chatReady: 1400
   },
   loading: { maxSteps: 80, idleSteps: 3 }

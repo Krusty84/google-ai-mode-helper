@@ -47,7 +47,7 @@ function fixture(opts = {}) {
   });
   vm.runInContext(config, context);
   vm.runInContext(commands, context);
-  Object.assign(context.AIM_CONFIG.ms, { poll: 1, panel: 55, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
+  Object.assign(context.AIM_CONFIG.ms, { poll: 1, panel: 55, sidebar: 100, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
   vm.runInContext(driver, context);
   vm.runInContext(driver, context);
   const call = (op, thread, opening) => handle({ channel: "google-ai-mode-helper-v1", op, opening,
@@ -806,7 +806,7 @@ test("Two controls for a collapsed history do not authorize a click", async () =
   assert.deepEqual(f.log, []);
 });
 
-test("The home page sidebar opens only when the AI Mode panel is present", async () => {
+test("The home page sidebar opens a hidden AI Mode panel", async () => {
   const f = fixture({ href: "https://google.com/" });
   const panel = f.list.parentElement.parentElement;
   panel.hidden = true;
@@ -822,16 +822,62 @@ test("The home page sidebar opens only when the AI Mode panel is present", async
   assert.equal(view.boxes().length, 3);
 });
 
-test("The ordinary Google home page cannot authorize a sidebar click", async () => {
+for (const [href, markup] of [
+  ["https://google.com/", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open sidebar"></button></div>'],
+  [url, '<div data-xid="m3fCN"><button jsname="JIu0P" aria-label="Открыть боковую панель"></button></div>']
+]) test("Open the sidebar once before Google creates the history panel at " + href, async () => {
+  const f = fixture({ href });
+  f.context.AIM_CONFIG.ms.panel = 0; // Only the separate wait after the click can find the panel.
+  const panel = f.list.parentElement.parentElement;
+  panel.remove();
+  f.document.body.insertAdjacentHTML("beforeend", markup);
+  f.document.body.lastElementChild.querySelector("button").onclick = () => {
+    f.log.push("expand");
+    setTimeout(() => f.document.body.append(panel), 12);
+  };
+  const view = await popup({}, f);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a"], view.get("status").textContent);
+  assert.equal(view.boxes().length, 3);
+  assert.ok(view.boxes().every(box => !box.checked));
+  await popup({}, f);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a", "menu:a", "close:a"]);
+});
+
+test("Two possible sidebar buttons without a panel block the click", async () => {
+  const f = fixture();
+  f.list.parentElement.parentElement.remove();
+  f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open"></button></div>' +
+    '<div data-xid="m3fCN"><button jsname="JIu0P" aria-label="Open"></button></div>');
+  f.document.body.addEventListener("click", () => f.log.push("wrong"));
+  assert.match((await f.call("scan", null, true)).error, /Multiple elements/);
+  assert.deepEqual(f.log, []);
+});
+
+test("A home page without AI Mode history can open the sidebar but cannot delete", async () => {
   const f = fixture({ href: "https://www.google.com/" });
   f.list.parentElement.parentElement.remove();
   f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open sidebar"></button>' +
+    '<button data-lhsb="open" aria-label="Open" hidden></button>' +
+    '<button data-lhsb="open" aria-label="Open" disabled></button>' +
+    '<button data-lhsb="open" aria-label="Close" aria-expanded="true"></button>' +
     '<button data-lhsb="new" aria-label="New chat"></button></div>' +
     '<button aria-controls="unrelated" aria-expanded="false"></button>');
-  f.document.body.addEventListener("click", () => f.log.push("wrong"));
+  f.document.body.addEventListener("click", e => f.log.push(e.target.getAttribute("data-lhsb")));
   const view = await popup({}, f);
   assert.equal(view.get("review").disabled, true);
-  assert.match(view.get("status").textContent, /history panel/);
+  assert.equal(view.boxes().length, 0);
+  assert.match(view.get("status").textContent, /Google did not show the AI Mode history panel/);
+  assert.deepEqual(f.log, ["open"]);
+});
+
+test("Only opening the popup can expand a sidebar without a history panel", async () => {
+  const f = fixture();
+  const { rows } = await f.call("scan");
+  f.list.parentElement.parentElement.remove();
+  f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open sidebar"></button></div>');
+  f.document.body.addEventListener("click", () => f.log.push("wrong"));
+  assert.ok((await f.call("scan")).error);
+  assert.ok((await f.call("delete", rows[0])).error);
   assert.deepEqual(f.log, []);
 });
 

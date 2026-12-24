@@ -64,8 +64,8 @@ Open the Markdown file and check both files in the ZIP archive. On iPad, test to
 ## How to use
 
 1. Open [Google AI Mode](https://www.google.com/search?udm=50). You can start without a question or an open chat.
-2. Open **Google AI Mode Helper** from the browser toolbar or the Extensions menu. It opens the history panel if it can identify the button.
-3. Wait for the page check. If the panel stays closed, open it and reopen the extension. To load more chats, click **Load all**.
+2. Open **Google AI Mode Helper** from the browser toolbar or the Extensions menu. The extension can open the sidebar automatically, even on the Google home page.
+3. Wait for the history list. If the extension cannot find the button, open the panel and reopen the extension. To load more chats, click **Load all**.
 4. Use **Search by title** to filter the list. For duplicate titles, check the chat contents in Google and compare the row order.
 5. Select a chat. To select a range with a keyboard, hold **Shift** and click the last chat in the range. On iPad, tap each chat that you want.
 6. Check the number of selected chats. The selection includes chats hidden by the filter.
@@ -118,7 +118,7 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 | Configuration fields | What to check |
 | --- | --- |
 | `origins`, `paths`, `startPaths`, `mode` | Check the URL and the mode parameter. The extension can read history on a start page. Chat links must use a search path. |
-| `panel`, `panelId`, `row`, `expand`, `openSidebar` | Check the history panel and its rows. Before Google creates the panel, only a button with its exact ID in `aria-controls` can open it. |
+| `panel`, `panelId`, `row`, `expand`, `sidebar`, `openSidebar`, `openRail` | Find the history panel and its rows. At startup, the extension can click a known sidebar button before Google creates the panel. |
 | `thread`, `title`, `attributes.id` | Check for a unique ID and the full title without a subtitle. The first line is the fallback title. |
 | `activeThread`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
 | `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |

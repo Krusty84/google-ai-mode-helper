@@ -288,16 +288,17 @@
     }
   }
 
-  function expandHistory() {
-    const button = only(all(document, c.expand + ", " + c.openSidebar).filter(el => {
+  function expandHistory(opening = false) {
+    // At popup startup Google may create the history panel only after the click.
+    const sidebar = opening ? c.sidebar : c.sidebar + ":has(#" + c.panelId + ")";
+    const controls = [c.expand, sidebar + " " + c.openSidebar, c.openRail].join(", ");
+    const button = only(all(document, controls).filter(el => {
       if (!ready(el) || el.closest(c.row)) return false;
       const id = el.getAttribute(attr.controls);
       if (id === null) {
-        // The ordinary Google home page can have the same sidebar button.
-        return el.getAttribute("aria-expanded") !== "true" && document.querySelector(c.panel);
+        return el.getAttribute("aria-expanded") !== "true" && (opening || document.querySelector(c.panel));
       }
       const target = document.getElementById(id);
-      // Google can create the history panel only after the first click.
       return target ? target.matches(c.panel) && !visible(target) : id === c.panelId;
     }));
     if (!button) return false;
@@ -641,11 +642,13 @@
       if (message.op === "more") return { rows: await more() };
       if (message.op !== "scan") fail("Unknown command.");
       if (message.opening && !document.hidden && !dialogs().length) {
-        let expanded = false;
+        // Stop looking for a button after one click, even if the sidebar loads slowly.
+        await wait(() => findPanel() || (!document.hidden && !dialogs().length && expandHistory(true)),
+          c.ms.panel, "Could not find the Google AI Mode history panel or its button.");
+        await wait(findPanel, c.ms.sidebar, "Google did not show the AI Mode history panel.");
         await wait(() => {
           const root = findPanel();
           if (root) return all(root, c.row).some(row => visible(row) && readRow(row));
-          if (!expanded && !document.hidden && !dialogs().length) expanded = expandHistory();
         }, c.ms.panel);
       }
       return { rows: snapshot(), activeId: activeChatId(), report: last, batch: progress() };
