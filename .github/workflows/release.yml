@@ -1,4 +1,4 @@
-name: Release Firefox and Chrome extensions
+name: Release Firefox, Chrome, and Safari extensions
 
 on:
   workflow_dispatch:
@@ -57,14 +57,14 @@ jobs:
           npm run lint
           npm test
 
-      - name: Publish the Firefox and Chrome ZIP files
+      - name: Publish the Firefox, Chrome, and Safari ZIP files
         if: steps.check.outputs.version
         env:
           VERSION: ${{ steps.check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$VERSION"
-          zips=(dist/google-ai-mode-helper-{firefox,chrome}-"$VERSION".zip)
+          zips=(dist/google-ai-mode-helper-{firefox,chrome,safari}-"$VERSION".zip)
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             gh release upload "$tag" "${zips[@]}" --clobber
             exit 0

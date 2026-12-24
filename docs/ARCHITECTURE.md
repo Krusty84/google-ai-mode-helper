@@ -126,8 +126,8 @@ Run `npm ci` to install the versions in `package-lock.json`. [package.json:23](.
 `npm start` builds the packages and runs Firefox. `npm run lint` checks `dist/firefox/` with Mozilla's `web-ext`.
 `npm test` checks the packages and uses LinkeDOM to simulate the page. It tests messages with structured cloning and JSON.
 
-The [release workflow](../.github/workflows/release.yml) uploads the Firefox and Chrome archives to GitHub Releases.
-The Safari ZIP file is input for [App Store Connect](https://developer.apple.com/documentation/safariservices/packaging-and-distributing-safari-web-extensions-with-app-store-connect).
+The [release workflow](../.github/workflows/release.yml) uploads the Firefox, Chrome, and Safari ZIP files to GitHub Releases.
+Upload the Safari ZIP file to [App Store Connect](https://developer.apple.com/documentation/safariservices/packaging-and-distributing-safari-web-extensions-with-app-store-connect) manually.
 TestFlight supplies the apps for Mac and iPad.
 
 ## Known constraints
