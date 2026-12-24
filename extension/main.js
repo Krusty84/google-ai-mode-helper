@@ -125,9 +125,8 @@ function resultText(job) {
     return job.error || (job.stopping ? "Stopped. " : "") + "Chats available — " + job.done +
       (job.limited ? ". Click Load all again to continue." : ".");
   }
-  const count = "Removed from the list — " + job.done;
-  if (job.error) return count + ". " + job.error;
-  return (job.done < job.total ? "Stopped. " : "") + count + " of " + job.total + ".";
+  if (!job.done && job.error) return job.error;
+  return "Removed " + job.done + (job.done === 1 ? " chat" : " chats");
 }
 
 async function stopBatch() {
@@ -165,8 +164,8 @@ async function monitor(job) {
 
 function showPageWarning(job) {
   menuReady = false;
+  if (job?.kind === "delete" && job.done) return status(resultText(job), true);
   let result = "";
-  if (job?.kind === "delete" && job.done) result = "Removed from the list — " + job.done + ". ";
   if (job?.kind === "export" && !job.error) result = resultText(job) + " ";
   status(result + AIM_CONFIG.pageChanged, true);
 }

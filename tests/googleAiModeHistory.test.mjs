@@ -777,7 +777,7 @@ test("Select and delete from a collapsed history without opening a chat at " + h
   await view.get("confirm").onclick();
   assert.deepEqual(f.log, ["expand", "menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:c", "item:c", "confirm:c"]);
   assert.equal(f.list.querySelector("a").getAttribute("data-thread-id"), "b");
-  assert.match(view.get("status").textContent, /Removed from the list — 2 of 2/);
+  assert.equal(view.get("status").textContent, "Removed 2 chats");
 });
 
 test("An open history on the Google home page stays open while rows load", async () => {
@@ -1014,7 +1014,7 @@ test("Keep the completed count if Google changes the menu during deletion", asyn
   f.selectAll();
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.equal(f.get("status").textContent, "Removed from the list — 1. " + pageChanged);
+  assert.equal(f.get("status").textContent, "Removed 1 chat");
   assert.match(f.warnings[0], /Chat menu.*did not open a menu/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "menu:c"]);
 });
@@ -1071,7 +1071,7 @@ test("общий выбор, отмена подтверждения, ручно
   await get("confirm").onclick();
   assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:b", "item:b", "confirm:b",
     "menu:c", "item:c", "confirm:c"]);
-  assert.match(get("status").textContent, /Removed from the list — 3 of 3/);
+  assert.equal(get("status").textContent, "Removed 3 chats");
 });
 
 for (const json of [false, true]) test("Shift selection and stop after the current chat, JSON=" + json, async () => {
@@ -1084,7 +1084,7 @@ for (const json of [false, true]) test("Shift selection and stop after the curre
   get("stop").click();
   await run;
   assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
-  assert.match(get("status").textContent, /Stopped/);
+  assert.equal(get("status").textContent, "Removed 1 chat");
 });
 
 test("фильтр не скрывает выбранный чат при подтверждении, название выводится как текст", async () => {
@@ -1111,7 +1111,7 @@ test("при тайм-ауте очередь не переходит ко вт�
   get("review").click();
   await get("confirm").onclick();
   assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
-  assert.match(get("status").textContent, /Removed from the list — 0/);
+  assert.match(get("status").textContent, /Could not verify chat removal/);
 });
 
 test("подгрузка сохраняет выбор и не добавляет новые чаты к удалению", async () => {
@@ -1165,7 +1165,7 @@ test("меню временно скрывает фон через aria-hidden, 
   f.selectAll();
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.equal(f.get("status").textContent, "Removed from the list — 2 of 2.");
+  assert.equal(f.get("status").textContent, "Removed 2 chats");
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a","menu:c","item:c","confirm:c"]);
 });
 
@@ -1412,7 +1412,7 @@ test("реакция на «Удалить» в вынесенном пункт�
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a"]);
-  assert.match(f.get("status").textContent, /Removed from the list — 1 of 1/);
+  assert.equal(f.get("status").textContent, "Removed 1 chat");
   const { report } = await f.call("report");
   assert.deepEqual(Array.from(report.steps), ["Find chat", "⋮ button", "Chat menu", "Delete command", "Google confirmation", "Verify removal"]);
   assert.doesNotMatch(f.get("status").textContent, /Одинаковое|google.com|menu-a/);
@@ -1492,7 +1492,7 @@ test("пять команд Google с aria-label из команды и назв
   f.choose(0);
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.equal(f.get("status").textContent, "Removed from the list — 1 of 1.");
+  assert.equal(f.get("status").textContent, "Removed 1 chat");
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a","item:a","confirm:a"]);
 });
 
@@ -1586,7 +1586,7 @@ test("Review and delete the open chat last, even with duplicate titles", async (
   assert.ok(view.get("list").lastElementChild.querySelector("em"), "Pinned B should be last");
   await view.get("confirm").onclick();
   assert.deepEqual(f.log.filter(s => s.startsWith("confirm:")), ["confirm:a", "confirm:c", "confirm:b"]);
-  assert.match(view.get("status").textContent, /Removed from the list — 3 of 3/);
+  assert.equal(view.get("status").textContent, "Removed 3 chats");
 });
 
 for (const [active, selected, order] of [
@@ -1619,7 +1619,7 @@ test("Use the session ID when the open chat has no sidebar or URL marker", async
   view.get("review").click();
   await view.get("confirm").onclick();
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:c", "item:c", "menu:a", "item:a"]);
-  assert.match(view.get("status").textContent, /Removed from the list — 2 of 2/);
+  assert.equal(view.get("status").textContent, "Removed 2 chats");
 });
 
 test("Stopping after the first deletion leaves the open chat in the list", async () => {
@@ -1641,6 +1641,19 @@ test("A different open chat after review cancels the batch before the first dele
   await view.get("confirm").onclick();
   assert.match(view.get("status").textContent, /history changed/);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("Show only the confirmed count when history changes during removal", async () => {
+  const f = await popup({ onRemoved({ id, location }) {
+    if (id === "c") location.href = url + "&mtid=b";
+  }});
+  f.selectAll();
+  f.choose(1);
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.match((await f.call("report")).batch.error, /Verify removal.*history changed/);
+  assert.equal(f.get("status").textContent, "Removed 2 chats");
+  assert.ok(f.get("status").classList.contains("warning"));
 });
 
 test("A change of mtid during a background deletion still stops the batch", async () => {
@@ -1713,7 +1726,7 @@ test("закрытие окна и скрытие вкладки во время
   f.document.hidden = false;
   delete opts.onOpen;
   const reopened = await popup({}, f);
-  assert.match(reopened.get("status").textContent, /Removed from the list — 2 of 2/);
+  assert.equal(reopened.get("status").textContent, "Removed 2 chats");
   assert.equal(reopened.boxes().length, 1);
 });
 
@@ -1764,7 +1777,7 @@ test("повторное открытие во время диалога вос�
   assert.equal(reopened.get("confirm").hidden, true);
   await reopened.get("stop").onclick();
   await reopened.opened;
-  assert.match(reopened.get("status").textContent, /Stopped.*1 of 3/);
+  assert.equal(reopened.get("status").textContent, "Removed 1 chat");
   assert.deepEqual(f.log, ["menu:a","item:a","confirm:a", "menu:b", "close:b"]);
 });
 
