@@ -1,6 +1,6 @@
 # Privacy policy for Google AI Mode Helper
 
-Google AI Mode Helper is an independent Firefox extension. It is not affiliated with Google.
+Google AI Mode Helper is an independent extension for Firefox, Chrome, and Safari. It is not affiliated with Google.
 
 ## What the extension reads
 

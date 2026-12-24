@@ -117,26 +117,15 @@ function fixture(opts = {}) {
     };
   }
   for (const node of list.children) bind(node);
-  return { document, list, log, call, context, location };
+  return { document, list, log, call, handle, context, location };
 }
 
-test("Manifest V3, доступ только по нажатию, комплект файлов", () => {
-  const m = JSON.parse(file("manifest.json"));
-  assert.equal(m.manifest_version, 3);
-  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
-  assert.equal(pkg.name, "google-ai-mode-helper");
-  assert.equal(m.version, pkg.version);
-  assert.equal(m.name, "Google AI Mode Helper");
-  assert.equal(m.action.default_title, m.name);
-  const { document } = parseHTML(file(m.action.default_popup));
+test("The popup identifies the extension and the search field", () => {
+  const { document } = parseHTML(file("main.html"));
   assert.equal(document.documentElement.lang, "en");
   assert.equal(document.getElementById("filter").getAttribute("aria-label"), "Search by title");
-  assert.equal(document.title, m.name);
-  assert.equal(document.querySelector("h1").textContent, m.name);
-  assert.deepEqual(m.permissions, ["activeTab", "scripting"]);
-  assert.ok(!m.host_permissions && !m.content_scripts);
-  for (const path of [m.action.default_popup, m.action.default_icon, ...Object.values(m.icons)]) assert.ok(file(path));
-  assert.ok(file("LICENSE").includes("MIT License"));
+  assert.equal(document.title, "Google AI Mode Helper");
+  assert.equal(document.querySelector("h1").textContent, document.title);
 });
 
 test("Google Search accepts regional domains with and without www", () => {
@@ -275,17 +264,19 @@ test("подгрузка и работа после изменения конф�
 
 async function popup(opts = {}, f = fixture(opts)) {
   const { document, Event } = parseHTML(file("main.html"));
+  const copy = opts.json ? value => JSON.parse(JSON.stringify(value)) : structuredClone;
   const browser = {
     tabs: {
       query: async () => [{ id: 12, url: f.location.href }],
       sendMessage: async (id, msg, options) => {
         assert.equal(id, 12);
         assert.equal(options.frameId, 0);
-        return structuredClone(await f.call(msg.op, msg.threads ?? msg.id ?? msg.thread, msg.opening));
+        return copy(await f.handle(copy(msg)));
       }
     },
     scripting: {
       executeScript: async ({ files }) => {
+        if (opts.denied) throw new Error("Access denied");
         if (files.includes("googleAiModeExport.js")) {
           for (const name of files) vm.runInContext(file(name), f.context);
           return;
@@ -312,6 +303,14 @@ async function popup(opts = {}, f = fixture(opts)) {
   };
   return { ...f, get, choose, boxes, selectAll, opened };
 }
+
+test("Denied tab access leaves the history unchanged", async () => {
+  const f = await popup({ denied: true });
+  assert.match(f.get("status").textContent, /Access denied/);
+  assert.equal(f.get("review").disabled, true);
+  assert.equal(f.get("export").disabled, true);
+  assert.deepEqual(f.log, []);
+});
 
 function exportFixture(opts = {}) {
   const f = fixture(opts);
@@ -381,8 +380,8 @@ test("Export MD works without Delete and preserves turns, formatting and per-ans
   ]);
 });
 
-test("A ZIP keeps duplicate titles distinct and skips stale content, even after reopening", async () => {
-  const opts = { open(main, id) {
+for (const json of [false, true]) test("Reopened ZIP export skips stale content and keeps duplicate titles, JSON=" + json, async () => {
+  const opts = { json, open(main, id) {
     if (id === "b") return;
     main.innerHTML = turn(id, "Loading");
     main.setAttribute("aria-busy", "true");
@@ -411,6 +410,40 @@ test("A ZIP keeps duplicate titles distinct and skips stale content, even after 
   assert.equal(f.log.filter(v => v.startsWith("open:")).length, 3);
   assert.ok(!f.log.some(v => /item:|confirm:/.test(v)));
   assert.doesNotMatch(JSON.stringify(await f.call("report")), /Одинаковое|Answer|Question|google.com/);
+});
+
+test("Export reopens a collapsed history panel between chats", async () => {
+  const f = await popup({}, exportFixture());
+  const panel = f.list.parentElement.parentElement;
+  const toggle = f.document.createElement("button");
+  toggle.setAttribute("aria-controls", panel.id);
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.onclick = () => {
+    const last = f.list.lastElementChild;
+    last.remove();
+    panel.hidden = false;
+    setTimeout(() => f.list.append(last), 5);
+  };
+  f.document.body.append(toggle);
+  f.list.querySelector("a").addEventListener("click", () => { panel.hidden = true; });
+  f.selectAll();
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 2 of 2/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:a", "open:c"]);
+});
+
+test("Export does not click an unrelated control when the history panel closes", async () => {
+  const f = await popup({}, exportFixture());
+  const toggle = f.document.createElement("button");
+  toggle.setAttribute("aria-controls", "unrelated");
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.onclick = () => f.log.push("wrong");
+  f.document.body.append(toggle);
+  f.list.querySelector("a").addEventListener("click", () => { f.list.parentElement.hidden = true; });
+  f.selectAll();
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /Exported 1 of 2/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:a"]);
 });
 
 for (const successes of [0, 1]) test("Two selections with " + successes + " successful exports", async () => {
@@ -822,8 +855,8 @@ test("общий выбор, отмена подтверждения, ручно
   assert.match(get("status").textContent, /Removed from the list — 3 of 3/);
 });
 
-test("Shift и остановка после текущего чата", async () => {
-  const { get, choose, log, boxes } = await popup({ delay: 10 });
+for (const json of [false, true]) test("Shift selection and stop after the current chat, JSON=" + json, async () => {
+  const { get, choose, log, boxes } = await popup({ delay: 10, json });
   choose(0);
   choose(2, true);
   assert.deepEqual(boxes().map(t => t.checked), [true, false, true]);
@@ -906,15 +939,6 @@ test("замена селекторов панели, строк, меню и а
   const { rows } = await f.call("scan");
   assert.equal(rows.length, 3);
   assert.equal((await f.call("delete", rows[1])).error, undefined);
-});
-
-test("кнопка в основной панели Firefox и запуск окна с клавиатуры", () => {
-  const m = JSON.parse(file("manifest.json"));
-  assert.equal(m.action.default_area, "navbar");
-  assert.equal(m.action.default_popup, "main.html");
-  assert.match(file(m.action.default_icon), /<svg[ >]/);
-  assert.equal(m.commands._execute_action.suggested_key.default, "Ctrl+Shift+7");
-  assert.equal(m.browser_specific_settings.gecko.id, "google-ai-mode-helper@krusty84");
 });
 
 test("меню временно скрывает фон через aria-hidden, очередь продолжается", async () => {

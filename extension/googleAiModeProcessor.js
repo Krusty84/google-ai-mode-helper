@@ -395,7 +395,17 @@
   }
 
   async function readChat(job, expected) {
-    const row = selectedRow(panel(), expected.id);
+    const root = findPanel();
+    let row = root && selectedRow(root, expected.id);
+    // Narrow layouts can close the history panel when a chat opens.
+    if (!root && !dialogs().length && expandHistory()) {
+      row = await wait(() => {
+        if (job.invalidated || !isAimURL(location.href)) fail(changed);
+        const current = findPanel();
+        const match = current && selectedRow(current, expected.id);
+        if (visible(match)) return match;
+      }, c.ms.panel);
+    }
     const entry = row && readRow(row);
     if (!entry || entry.id !== expected.id) fail("Chat not in the history panel. Refresh the list.");
     if (norm(entry.title) !== norm(expected.title)) fail("Chat title changed. Refresh the list.");

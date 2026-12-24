@@ -3,24 +3,9 @@
   "name": "Google AI Mode Helper",
   "description": "Export selected Google AI Mode chats to Markdown or delete them in bulk.",
   "version": "1.0.0",
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "google-ai-mode-helper@krusty84",
-      "strict_min_version": "140.0",
-      "data_collection_permissions": { "required": ["none"] }
-    }
-  },
   "permissions": ["activeTab", "scripting"],
-  "icons": { "48": "icon.svg", "96": "icon.svg" },
-  "commands": {
-    "_execute_action": {
-      "suggested_key": { "default": "Ctrl+Shift+7" }
-    }
-  },
   "action": {
-    "default_area": "navbar",
     "default_title": "Google AI Mode Helper",
-    "default_popup": "main.html",
-    "default_icon": "icon.svg"
+    "default_popup": "main.html"
   }
 }

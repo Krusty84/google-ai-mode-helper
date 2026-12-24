@@ -1,10 +1,11 @@
 # google-ai-mode-helper
 
-Save Google AI Mode chats as Markdown files or delete selected chats in Firefox.
+Save Google AI Mode chats as Markdown files or delete selected chats in Firefox, Chrome, or Safari.
 
 ## What Is This?
 
-Google AI Mode Helper is an extension for Firefox on desktop computers. It works with the history panel in Google AI Mode.
+Google AI Mode Helper works with the history panel in Google AI Mode.
+It reads the active tab when you open the extension.
 
 ## Features
 
@@ -13,26 +14,60 @@ Google AI Mode Helper is an extension for Firefox on desktop computers. It works
 - Save one chat as a Markdown file or several chats in a ZIP file.
 - Delete selected chats after confirmation.
 
-## Who is it for?
-
-For Firefox users who want to remove several Google AI chats and keep the rest of their history or export to MD files.
-
 ## How to install
 
-Use Firefox 140 or later on a desktop computer. You can load the source files without a build.
+### Firefox 140 or later on a computer
 
-1. Open `about:debugging#/runtime/this-firefox` in Firefox.
-2. Select **Load Temporary Add-on**.
-3. Select `extension/manifest.json` or the Firefox ZIP file from `dist/`.
-4. Reload any open Google AI Mode tabs.
+1. Download the Firefox ZIP file from [GitHub Releases](https://github.com/Krusty84/google-ai-mode-helper/releases) or build the extension.
+2. Open `about:debugging#/runtime/this-firefox`. Select **Load Temporary Add-on**.
+3. Select the ZIP file or `dist/firefox/manifest.json`. Repeat this step after a browser restart.
+
+### Chrome 148 or later on a computer
+
+1. Download the Chrome ZIP file from [GitHub Releases](https://github.com/Krusty84/google-ai-mode-helper/releases) and extract it. For a local build, use `dist/chrome/`.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Select **Load unpacked**. Select the folder that contains `manifest.json`.
+4. Keep this folder. To update the extension, replace its files and select **Reload** in Chrome.
+
+### Current stable Safari on Mac and iPad
+
+1. Accept the TestFlight invitation on each device. Install the app for that device.
+2. On Mac, open **Safari > Settings > Extensions**. On iPad, open **Settings > Apps > Safari > Extensions**.
+3. Enable **Google AI Mode Helper**. Allow access to the Google AI Mode tab when Safari asks.
+
+The Safari ZIP file is for App Store Connect. Install the app from TestFlight on the iPad.
+Each TestFlight build is available for up to 90 days.
+
+## How to build and test
+
+Use Node.js 22.13 or later in the 22.x series, or Node.js 24 or later. Use npm 8 or later.
+
+```sh
+npm ci
+npm run build
+npm run lint
+npm test
+```
+
+The build creates `dist/firefox/`, `dist/chrome/`, and `dist/safari/`. It also creates a ZIP file for each browser and a source ZIP file.
+Use `npm start` to build and start Firefox. After a change to the source files, run `npm run build` again.
+
+To prepare the Safari builds, use the [Safari Web Extension Packager](https://developer.apple.com/documentation/safariservices/packaging-and-distributing-safari-web-extensions-with-app-store-connect).
+You need an Apple Developer Program membership and access to the app in App Store Connect.
+Select macOS and iOS for the app. The iOS build includes iPadOS.
+Upload `dist/google-ai-mode-helper-safari-<version>.zip`. Check the build reports and device requirements. Add both builds to TestFlight.
+
+On each browser, check the history list, search, selection, and cancellation. Use disposable chats for deletion tests.
+Save one chat, then save two chats with the same title. Close and reopen the popup during export.
+Open the Markdown file and check both files in the ZIP archive. On iPad, test touch input in both orientations and check the downloads in Files.
 
 ## How to use
 
 1. Open [Google AI Mode](https://www.google.com/search?udm=50) and expand the history panel.
-2. Open **Google AI Mode Helper** from the Firefox toolbar or the Extensions menu.
+2. Open **Google AI Mode Helper** from the browser toolbar or the Extensions menu.
 3. Wait for the page check. Compare the list with the history panel. To load more chats, click **Load all**.
 4. Use **Search by title** to filter the list. For duplicate titles, check the chat contents in Google and compare the row order.
-5. Select a chat. To select a range, hold **Shift** and click the last chat in the range.
+5. Select a chat. To select a range with a keyboard, hold **Shift** and click the last chat in the range. On iPad, tap each chat that you want.
 6. Check the number of selected chats. The selection includes chats hidden by the filter.
 
 ### Save selected chats
@@ -41,7 +76,7 @@ Use Firefox 140 or later on a desktop computer. You can load the source files wi
 2. Keep the tab open. Do not change chats or reload the page during the export. You can close the extension window and open it again to check progress.
 3. Check the download and the result in the extension window. **Stop** ends the export after the current chat.
 
-For one selected chat, Firefox downloads a `.md` file. For multiple selections, it downloads a ZIP file with one Markdown file per successful chat.
+For one selected chat, the browser downloads a `.md` file. For multiple selections, it downloads a ZIP file with one Markdown file per successful chat.
 
 ### Delete selected chats
 
@@ -51,7 +86,7 @@ For one selected chat, Firefox downloads a `.md` file. For multiple selections, 
 Each time you open the popup, the extension checks the page and the history panel.
 It opens the first chat menu and looks for one active command to delete that chat. It closes the menu without selecting a command.
 If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
-If a chat menu stays open, close it with **Esc** on the Google tab. Open the history panel and reopen the popup.
+If a chat menu stays open, tap outside the menu or press **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
 
 **All unpinned chats** selects only chats that match the filter and have no pin. Select pinned chats individually.
@@ -71,11 +106,11 @@ If Google replaces rows while you load more chats, check the list again.
 ### Open the popup
 
 To add the toolbar button, open the Firefox Extensions menu. Select **Pin to Toolbar** from the **Google AI Mode Helper** menu.
-If available, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup without starting a task.
+In Firefox, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup if the shortcut is available.
 
 ### Update Google page selectors
 
-If Google changes the page, inspect it in Firefox and update [the test page](tests/googleAiModeHistory.test.mjs).
+If Google changes the page, inspect it in the affected browser and update [the test page](tests/googleAiModeHistory.test.mjs).
 Edit selectors in [the page configuration](extension/googleAiModeConfig.js). Prefer stable attributes to generated CSS classes.
 Edit command labels, blocked commands, and title patterns in [the command list](extension/googleAiModeCommands.js).
 

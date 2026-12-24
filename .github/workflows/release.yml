@@ -1,4 +1,4 @@
-name: Release Firefox extension
+name: Release Firefox and Chrome extensions
 
 on:
   workflow_dispatch:
@@ -53,22 +53,22 @@ jobs:
         if: steps.check.outputs.version
         run: |
           npm ci
+          npm run build
           npm run lint
           npm test
-          npm run build
 
-      - name: Publish the Firefox ZIP
+      - name: Publish the Firefox and Chrome ZIP files
         if: steps.check.outputs.version
         env:
           VERSION: ${{ steps.check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$VERSION"
-          zip="dist/google-ai-mode-helper-firefox-$VERSION.zip"
+          zips=(dist/google-ai-mode-helper-{firefox,chrome}-"$VERSION".zip)
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            gh release upload "$tag" "$zip" --clobber
+            gh release upload "$tag" "${zips[@]}" --clobber
             exit 0
           fi
           gh auth setup-git
           git push origin "$GITHUB_SHA:refs/tags/$tag"
-          gh release create "$tag" "$zip" --verify-tag --title "$tag"
+          gh release create "$tag" "${zips[@]}" --verify-tag --title "$tag"

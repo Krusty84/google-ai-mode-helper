@@ -2,7 +2,7 @@
   "name": "google-ai-mode-helper",
   "version": "1.0.0",
   "private": true,
-  "description": "Export selected Google AI Mode chats to Markdown or delete them in bulk in Firefox.",
+  "description": "Export selected Google AI Mode chats to Markdown or delete them in Firefox, Chrome and Safari.",
   "author": "Alexey Sedoykin",
   "license": "MIT",
   "homepage": "https://github.com/Krusty84/google-ai-mode-helper",
@@ -13,10 +13,10 @@
   "bugs": {
     "url": "https://github.com/Krusty84/google-ai-mode-helper/issues"
   },
-  "keywords": ["firefox", "extension", "google-ai-mode", "chat-history", "bulk-delete", "google-chat", "google-ai"],
+  "keywords": ["firefox", "chrome", "safari", "extension", "google-ai-mode", "chat-history", "bulk-delete", "google-chat", "google-ai"],
   "scripts": {
-    "start": "web-ext run --source-dir extension",
-    "lint": "web-ext lint --source-dir extension",
+    "start": "node build.mjs && web-ext run --source-dir dist/firefox",
+    "lint": "web-ext lint --source-dir dist/firefox",
     "test": "node --test tests/*.test.mjs",
     "build": "node build.mjs"
   },
