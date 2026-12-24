@@ -13,14 +13,22 @@
   const norm = text => (text || "").replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   const fail = message => { throw new Error(message); };
   const changed = "The history changed. Refresh the list and check your selection.";
-  const ambiguous = "Multiple elements match. Check the page.";
+  class PageMismatch extends Error {}
+  const mismatch = message => { throw new PageMismatch(message); };
   const rendered = el => el && el.isConnected &&
     el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
   const visible = el => rendered(el) && !el.closest(c.hidden);
   const ready = el => visible(el) && !el.closest(c.disabled);
 
+  function errorText(error, step) {
+    const detail = step ? step + ". " + error.message : error.message;
+    if (!(error instanceof PageMismatch)) return detail;
+    console.warn("[Google AI Mode Helper] " + detail);
+    return c.pageChanged;
+  }
+
   function only(nodes) {
-    if (nodes.length > 1) fail(ambiguous);
+    if (nodes.length > 1) mismatch("Multiple elements match. Check the page.");
     return nodes[0];
   }
 
@@ -35,7 +43,7 @@
   }
 
   function panel() {
-    return findPanel() || fail("Open the Google AI Mode history panel and reopen the popup.");
+    return findPanel() || mismatch("Could not find the Google AI Mode history panel.");
   }
 
   function readRow(row) {
@@ -56,7 +64,7 @@
       if (!visible(row)) continue;
       const entry = readRow(row);
       if (!entry) continue;
-      if (rows.has(entry.id)) fail("Duplicate chat ID. Reload the page.");
+      if (rows.has(entry.id)) mismatch("Duplicate chat ID. Reload the page.");
       rows.set(entry.id, entry);
     }
     return rows;
@@ -158,14 +166,14 @@
     });
   }
 
-  async function wait(check, timeout, message) {
+  async function wait(check, timeout, message, onTimeout = fail) {
     let remaining = timeout;
     const background = () => document.hidden && batch?.running && !batch.stopping;
     for (;;) {
       const result = check();
       if (result) return result;
       if (remaining <= 0 && !message) return;
-      if (remaining <= 0) fail(typeof message === "function" ? message() : message);
+      if (remaining <= 0) onTimeout(typeof message === "function" ? message() : message);
       const hidden = background();
       const start = Date.now();
       await waitForChange();
@@ -210,7 +218,7 @@
       check();
       const el = button();
       return canOpen(el) && el;
-    }, c.ms.trigger, "Could not find the chat menu button.");
+    }, c.ms.trigger, "Could not find the chat menu button.", mismatch);
     trigger.focus({ preventScroll: true });
     check();
     if (button() !== trigger || !canOpen(trigger) || dialogs().length) fail(changed);
@@ -253,7 +261,7 @@
     try {
       const item = await wait(locate, c.ms.menu, () => items
         ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items, inspect)
-        : "Google did not open a menu after the click on ⋮.");
+        : "Google did not open a menu after the click on ⋮.", mismatch);
       await sleep(c.ms.menuReady);
       if (locate() !== item) fail(changed);
       if (preview) return;
@@ -367,7 +375,7 @@
     }
     const confirm = await wait(findConfirm, c.ms.dialog, () => sawDialog
       ? "The dialog is open, but the confirmation button is unavailable."
-      : "Google did not open a dialog. Could not verify chat removal.");
+      : "Google did not open a dialog. Could not verify chat removal.", mismatch);
     if (confirm !== true) {
       report("Google confirmation");
       // The button can appear before Google attaches its click handler.
@@ -454,15 +462,16 @@
     if (norm(entry.title) !== norm(expected.title)) fail("Chat title changed. Refresh the list.");
 
     const { shown } = AIM_EXPORT;
-    let reason;
+    let reason, detail;
     function current() {
+      reason = null;
       const answers = all(document, c.answer).filter(shown);
       // One conversation may have a separate turn root for each question.
       const hosts = all(document, c.conversation).filter(el => answers.length && answers.every(a => el.contains(a)));
       const parent = answers[0]?.closest(c.turn)?.parentElement;
       const root = only(innermost(hosts)) || (parent && answers.every(a => parent.contains(a)) ? parent : null);
       if (!root) {
-        reason = (answers.length ? "No common chat container." : "No answer found.") + " Turns " + all(document, c.turn).length +
+        detail = (answers.length ? "No common chat container." : "No answer found.") + " Turns " + all(document, c.turn).length +
           ", prompts " + all(document, c.prompt).length + ", answers " + all(document, c.answer).length + ".";
         return;
       }
@@ -473,7 +482,8 @@
         if (id && shown(el)) ids.add(id.trim());
       }
       if (ids.size === 1 && ids.has(expected.id)) return root;
-      reason = ids.size ? "Chat ID mismatch. The page still shows another chat." : "No active chat ID found.";
+      if (ids.size) reason = "Chat ID mismatch. The page still shows another chat.";
+      else detail = "No active chat ID found.";
     }
 
     // The sidebar and URL can switch before Google replaces the old answer.
@@ -483,7 +493,7 @@
       if (dialogs().length) fail("Close the Google dialog.");
       if (!ready(entry.thread)) fail("The chat button is unavailable.");
       if (entry.thread.closest([c.trigger, c.triggerFallback, c.deleteMarker, c.directItem].join(", "))) {
-        fail("The chat button matches a menu control.");
+        mismatch("The chat button matches a menu control.");
       }
       const link = entry.thread.closest("a[href]");
       if (link) {
@@ -515,13 +525,14 @@
         return;
       }
       const next = AIM_EXPORT.read(root, expected.title);
+      if (next) reason = "The chat is still changing.";
       if (!next || next !== text) {
-        reason = next ? "The chat is still changing." : "Incomplete conversation. Prompts " +
+        if (!next) detail = "Incomplete conversation. Prompts " +
           all(root, c.prompt).length + ", answers " + all(root, c.answer).length + ".";
         text = next;
         since = Date.now();
       } else if (Date.now() - since >= c.ms.chatReady) return next;
-    }, c.ms.chat, () => reason);
+    }, c.ms.chat, () => reason || mismatch(detail));
   }
 
   async function exportChats(job, items) {
@@ -536,7 +547,7 @@
         files.push({ name, text });
       } catch (error) {
         if (job.invalidated || !isAimURL(location.href)) fail(changed);
-        job.skipped.push("#" + number + " — " + error.message);
+        job.skipped.push("#" + number + " — " + errorText(error));
       }
       job.done++;
     }
@@ -572,7 +583,7 @@
     } catch (error) {
       if (last && job.kind === "delete") last.state = "stopped";
       const step = job.kind === "delete" && last?.steps.at(-1);
-      job.error = step ? step + ". " + error.message : error.message;
+      job.error = errorText(error, step);
     } finally {
       job.running = false;
       job.href = null;
@@ -625,7 +636,7 @@
     }
     if (message.op === "start" || message.op === "load" || message.op === "export") {
       try { return startBatch(message); }
-      catch (error) { return { error: error.message }; }
+      catch (error) { return { error: errorText(error) }; }
     }
     busy = true;
     const operation = message.op === "delete" || message.op === "preview";
@@ -644,18 +655,21 @@
       if (message.opening && !document.hidden && !dialogs().length) {
         // Stop looking for a button after one click, even if the sidebar loads slowly.
         await wait(() => findPanel() || (!document.hidden && !dialogs().length && expandHistory(true)),
-          c.ms.panel, "Could not find the Google AI Mode history panel or its button.");
-        await wait(findPanel, c.ms.sidebar, "Google did not show the AI Mode history panel.");
+          c.ms.panel, "Could not find the Google AI Mode history panel or its button.", mismatch);
+        await wait(findPanel, c.ms.sidebar, "Google did not show the AI Mode history panel.", mismatch);
         await wait(() => {
           const root = findPanel();
           if (root) return all(root, c.row).some(row => visible(row) && readRow(row));
         }, c.ms.panel);
       }
-      return { rows: snapshot(), activeId: activeChatId(), report: last, batch: progress() };
+      const root = panel();
+      const rows = snapshot(root);
+      if (!rows.length && all(root, c.row + ", " + c.thread).some(visible)) mismatch("Could not read the history rows.");
+      return { rows, activeId: activeChatId(), report: last, batch: progress() };
     } catch (error) {
       if (operation) last.state = "stopped";
       const step = operation && last.steps.at(-1);
-      return { error: step ? step + ". " + error.message : error.message, report: last, batch: progress() };
+      return { error: errorText(error, step), report: last, batch: progress() };
     } finally {
       busy = false;
     }

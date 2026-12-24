@@ -15,6 +15,7 @@ const config = file("googleAiModeConfig.js");
 const commands = file("googleAiModeCommands.js");
 const driver = file("googleAiModeProcessor.js");
 const url = "https://www.google.com/search?q=radio&udm=50";
+const pageChanged = "Google AI Mode may have changed. Please check for extension updates.";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const row = (id, pin = false) => `<div role="listitem">
   <a data-thread-id="${id}">Одинаковое название</a>
@@ -32,6 +33,7 @@ function fixture(opts = {}) {
     <div role="menu" id="unrelated"><button>Удалить</button></div>
     <main>${row("outside")}</main></body></html>`);
   const log = [];
+  const warnings = [];
   const list = document.querySelector("section");
   Element.prototype.getClientRects = function () { return this.hidden ? [] : [{}]; };
   Element.prototype.scrollIntoView = () => {};
@@ -39,6 +41,7 @@ function fixture(opts = {}) {
   let handle;
   const context = vm.createContext({
     URL, document, location, window: document.defaultView, setTimeout, clearTimeout,
+    console: { warn: (...args) => warnings.push(args.join(" ")) },
     KeyboardEvent: class extends Event {
       constructor(type, init) { super(type, init); this.key = init.key; }
     },
@@ -121,7 +124,7 @@ function fixture(opts = {}) {
     };
   }
   for (const node of list.children) bind(node);
-  return { document, list, log, call, handle, context, location };
+  return { document, list, log, warnings, call, handle, context, location };
 }
 
 test("The popup identifies the extension and the search field", () => {
@@ -627,7 +630,10 @@ test("Export reports separate row, identity and markup failures without chat dat
   const status = f.get("status").textContent;
   assert.match(status, /#1.*not in the history/i);
   assert.match(status, /#2.*ID mismatch/i);
-  assert.match(status, /#3.*no answer/i);
+  assert.ok(status.includes("#3 — " + pageChanged));
+  assert.doesNotMatch(status, /No answer found|Turns|prompts/);
+  assert.match(f.warnings.at(-1), /No answer found/);
+  assert.doesNotMatch(f.warnings.join(" "), /Private|different|Question|Одинаковое|google.com/);
   assert.doesNotMatch(status, /Private|different|Question|Одинаковое|google.com/);
   assert.equal(f.downloads.length, 0);
 });
@@ -680,7 +686,7 @@ test("Opening the popup checks one menu without deleting a chat", async () => {
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
   assert.equal(f.document.getElementById("menu-a"), null);
   assert.equal(f.list.children.length, 3);
-  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.equal(f.get("status").textContent, "");
   assert.equal(f.get("review").disabled, true);
   f.choose(0);
   assert.equal(f.get("review").disabled, false);
@@ -695,7 +701,7 @@ test("Escape closes a chat menu that ignores a second click", async () => {
       if (event.key === "Escape") menu.remove();
     });
   }});
-  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.equal(f.get("status").textContent, "");
   assert.equal(f.document.getElementById("menu-a"), null);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
   f.choose(0);
@@ -706,7 +712,7 @@ test("A new unrelated list does not keep a closed chat menu open", async () => {
   const f = await popup({ onOpen({document}) {
     document.body.insertAdjacentHTML("beforeend", '<div role="list"><a href="/">Suggestion</a></div>');
   }});
-  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.equal(f.get("status").textContent, "");
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
@@ -801,7 +807,8 @@ test("Two controls for a collapsed history do not authorize a click", async () =
     f.document.body.append(button);
   }
   const view = await popup({}, f);
-  assert.match(view.get("status").textContent, /Multiple elements/);
+  assert.equal(view.get("status").textContent, pageChanged);
+  assert.match(f.warnings[0], /Multiple elements/);
   assert.equal(view.get("review").disabled, true);
   assert.deepEqual(f.log, []);
 });
@@ -849,7 +856,8 @@ test("Two possible sidebar buttons without a panel block the click", async () =>
   f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open"></button></div>' +
     '<div data-xid="m3fCN"><button jsname="JIu0P" aria-label="Open"></button></div>');
   f.document.body.addEventListener("click", () => f.log.push("wrong"));
-  assert.match((await f.call("scan", null, true)).error, /Multiple elements/);
+  assert.equal((await f.call("scan", null, true)).error, pageChanged);
+  assert.match(f.warnings[0], /Multiple elements/);
   assert.deepEqual(f.log, []);
 });
 
@@ -866,7 +874,8 @@ test("A home page without AI Mode history can open the sidebar but cannot delete
   const view = await popup({}, f);
   assert.equal(view.get("review").disabled, true);
   assert.equal(view.boxes().length, 0);
-  assert.match(view.get("status").textContent, /Google did not show the AI Mode history panel/);
+  assert.equal(view.get("status").textContent, pageChanged);
+  assert.match(f.warnings[0], /Google did not show the AI Mode history panel/);
   assert.deepEqual(f.log, ["open"]);
 });
 
@@ -885,26 +894,34 @@ test("A missing history panel does not show the previous menu failure", async ()
   const f = await popup({ stuckMenu: true, maskMenu: true });
   assert.match(f.get("status").textContent, /Close the Google menu/);
   const reopened = await popup({}, f);
-  assert.match(reopened.get("status").textContent, /history panel/);
-  assert.doesNotMatch(reopened.get("status").textContent, /Close the Google menu/);
+  assert.equal(reopened.get("status").textContent, pageChanged);
+  assert.match(f.warnings.at(-1), /history panel/);
   assert.equal(reopened.get("review").disabled, true);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
-for (const [name, opts, warning] of [
+for (const [name, opts, detail] of [
   ["a bulk command", { label: "Delete all" }, /delete command/i],
   ["two delete commands", { duplicate: true }, /Multiple/],
-  ["a disabled command", { onOpen({menu}) { menu.lastElementChild.disabled = true; } }, /unavailable/],
-  ["a menu that stays open", { stuckMenu: true }, /close/i]
+  ["a disabled command", { onOpen({menu}) { menu.lastElementChild.disabled = true; } }, /unavailable/]
 ]) test("The page check blocks deletion for " + name, async () => {
   const f = await popup(opts);
   assert.ok(f.get("status").classList.contains("warning"));
-  assert.match(f.get("status").textContent, warning);
+  assert.equal(f.get("status").textContent, pageChanged);
+  assert.equal(f.warnings.length, 1);
+  assert.match(f.warnings[0], detail);
   assert.equal(f.get("review").disabled, true);
   f.get("review").click();
   assert.equal(f.get("confirm").hidden, true);
   await f.get("confirm").onclick();
   assert.equal(f.list.children.length, 3);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A menu that stays open keeps the recovery instructions", async () => {
+  const f = await popup({ stuckMenu: true });
+  assert.match(f.get("status").textContent, /Close the Google menu/);
+  assert.equal(f.get("review").disabled, true);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
@@ -941,6 +958,7 @@ test("Refresh reads the list and clears the selection without checking a menu", 
   f.selectAll();
   f.list.firstElementChild.remove();
   const pending = f.get("refresh").onclick();
+  assert.equal(f.get("status").textContent, "Loading chat history…");
   assert.equal(f.get("review").disabled, true);
   assert.equal(f.get("confirm").disabled, true);
   await pending;
@@ -961,22 +979,74 @@ test("A successful page check cannot authorize a changed command", async () => {
   opts.label = "Delete all";
   await f.get("confirm").onclick();
   assert.ok(f.get("status").classList.contains("warning"));
-  assert.match(f.get("status").textContent, /Could not identify the delete command/);
+  assert.equal(f.get("status").textContent, pageChanged);
+  assert.match(f.warnings.at(-1), /Chat menu.*Could not identify the delete command/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a"]);
   assert.equal(f.list.children.length, 3);
 });
 
+test("A previous export does not hide a menu mismatch when the popup reopens", async () => {
+  const opts = {};
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(0);
+  await f.get("export").onclick();
+  opts.label = "Delete all";
+  const reopened = await popup({}, f);
+  assert.equal(reopened.get("status").textContent, "Exported 1 of 1. " + pageChanged);
+  assert.match(f.warnings[0], /Could not identify the delete command/);
+  assert.equal(reopened.get("review").disabled, true);
+});
+
+test("An unknown confirmation button stops deletion and logs the reason", async () => {
+  const f = await popup({ onDialog({confirm}) { confirm.textContent = "Unknown"; } });
+  f.selectAll();
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.equal(f.get("status").textContent, pageChanged);
+  assert.match(f.warnings[0], /confirmation button is unavailable/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a"]);
+});
+
+test("Keep the completed count if Google changes the menu during deletion", async () => {
+  const f = await popup({ immediate: true, onOpen({node, menu}) {
+    if (node.querySelector('[data-thread-id="c"]')) menu.remove();
+  } });
+  f.selectAll();
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.equal(f.get("status").textContent, "Removed from the list — 1. " + pageChanged);
+  assert.match(f.warnings[0], /Chat menu.*did not open a menu/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "menu:c"]);
+});
+
+for (const [name, change, reason] of [
+  ["a missing history panel", f => f.list.parentElement.parentElement.remove(), /history panel or its button/],
+  ["unreadable rows", f => f.list.querySelectorAll("a").forEach(a => a.removeAttribute("data-thread-id")), /history rows/],
+  ["a duplicate chat ID", f => f.list.insertAdjacentHTML("beforeend", row("a")), /Duplicate chat ID/],
+  ["a missing menu button", f => f.list.querySelector("button").remove(), /chat menu button/]
+]) test("Show the update warning for " + name, async () => {
+  const f = fixture();
+  change(f);
+  const view = await popup({ json: true }, f);
+  assert.equal(view.get("status").textContent, pageChanged);
+  assert.ok(view.get("status").classList.contains("warning"));
+  assert.equal(view.get("review").disabled, true);
+  assert.equal(f.warnings.length, 1);
+  assert.match(f.warnings[0], reason);
+  assert.deepEqual(f.log, []);
+});
+
 for (const [name, change] of [
   ["wrong mode", f => { f.location.href = url.replace("50", "14"); }],
-  ["missing panel", f => f.list.parentElement.parentElement.remove()],
   ["empty history", f => f.list.replaceChildren()],
-  ["duplicate chat ID", f => f.list.insertAdjacentHTML("beforeend", row("a"))],
   ["open dialog", f => f.document.body.insertAdjacentHTML("beforeend", '<div role="dialog"></div>')]
 ]) test("The page check stops before opening a menu for " + name, async () => {
   const f = fixture();
   change(f);
   const view = await popup({}, f);
   assert.ok(view.get("status").classList.contains("warning"));
+  assert.notEqual(view.get("status").textContent, pageChanged);
+  assert.deepEqual(f.warnings, []);
   assert.equal(view.get("review").disabled, true);
   assert.deepEqual(f.log, []);
 });
@@ -1125,9 +1195,16 @@ test("панель временно скрыта между выбором и н
 });
 
 test("The popup checks the menu automatically without a trace or manual check button", async () => {
-  const f = await popup({ maskMenu: true, immediate: true });
+  let menuStatus;
+  const f = await popup({ maskMenu: true, immediate: true, observe: true,
+    onOpen() { menuStatus = f.get("status").textContent; }
+  });
+  const loadingStatus = f.get("status").textContent;
+  await f.opened;
+  assert.equal(loadingStatus, "Loading chat history…");
+  assert.equal(menuStatus, loadingStatus);
   assert.ok(!f.get("trace"));
-  assert.match(f.get("status").textContent, /Delete command found/);
+  assert.equal(f.get("status").textContent, "");
   f.choose(0);
   assert.ok(!f.get("preview"));
   assert.equal(f.get("review").disabled, false);
@@ -1348,7 +1425,8 @@ test("вынесенный пункт «Удалить все» и ранее в
   }});
   f.document.getElementById("unrelated").querySelector("button").setAttribute("role","menuitem");
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.match(result.error, /Chat menu/);
+  assert.equal(result.error, pageChanged);
+  assert.match(f.warnings[0], /Chat menu/);
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
@@ -1384,7 +1462,8 @@ test("ранее видимая команда вне меню не нажима
   const f = fixture({onOpen: ({menu}) => menu.remove()});
   f.document.getElementById("unrelated").querySelector("button").setAttribute("role","menuitem");
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.match(result.error, /did not open a menu/);
+  assert.equal(result.error, pageChanged);
+  assert.match(f.warnings[0], /did not open a menu/);
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
@@ -1460,16 +1539,18 @@ for (const [text, title, label] of [
   const f = fixture({onOpen: info => fiveActions(info, {text, title, label})});
   f.list.querySelector("a").textContent = title;
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.match(result.error, /blocked/);
+  assert.equal(result.error, pageChanged);
+  assert.match(f.warnings[0], /blocked/);
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
 test("диагностика пяти команд не содержит названий, URL и содержимого атрибутов", async () => {
   const f = fixture({onOpen: info => fiveActions(info, {label:"Удалить секрет https://example.com/123"})});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
-  assert.match(result.error, /New items — 5/);
-  assert.match(result.error, /deleteButton.*text ✓.*aria ≠/);
-  assert.doesNotMatch(JSON.stringify(result), /секрет|example.com|Одинаковое название|thread-id/);
+  assert.equal(result.error, pageChanged);
+  assert.match(f.warnings[0], /New items — 5/);
+  assert.match(f.warnings[0], /deleteButton.*text ✓.*aria ≠/);
+  assert.doesNotMatch(JSON.stringify([result, f.warnings]), /секрет|example.com|Одинаковое название|thread-id/);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
@@ -1666,7 +1747,8 @@ test("после возврата видимости неисправное ме
   await f.call("start", (await f.call("scan")).rows);
   const job = await waitForJob(f);
   assert.equal(job.done, 0);
-  assert.match(job.error, /Chat menu/);
+  assert.equal(job.error, pageChanged);
+  assert.match(f.warnings[0], /Chat menu/);
   assert.deepEqual(f.log, ["menu:a"]);
 });
 

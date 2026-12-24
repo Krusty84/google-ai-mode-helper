@@ -87,6 +87,8 @@ For one selected chat, the browser downloads a `.md` file. For multiple selectio
 Each time you open the popup, the extension checks the page and the history panel.
 It opens the first chat menu and looks for one active command to delete that chat. It closes the menu without selecting a command.
 If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
+If the extension cannot identify a page element, it asks you to check for updates. For details, open the developer console for the Google tab.
+Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit chat titles, IDs, messages, and URLs.
 If a chat menu stays open, tap outside the menu or press **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
 

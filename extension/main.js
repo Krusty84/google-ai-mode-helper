@@ -163,10 +163,20 @@ async function monitor(job) {
   return request("scan");
 }
 
-function displayScan(response, opening = false) {
+function showPageWarning(job) {
+  menuReady = false;
+  let result = "";
+  if (job?.kind === "delete" && job.done) result = "Removed from the list — " + job.done + ". ";
+  if (job?.kind === "export" && !job.error) result = resultText(job) + " ";
+  status(result + AIM_CONFIG.pageChanged, true);
+}
+
+function displayScan(response) {
   activeId = response.activeId;
   update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
-  if (response.batch?.kind === "export") {
+  if (response.error === AIM_CONFIG.pageChanged || response.batch?.error === AIM_CONFIG.pageChanged) {
+    showPageWarning(response.batch);
+  } else if (response.batch?.kind === "export") {
     const job = response.batch;
     status(resultText(job) + (response.error ? " " + response.error : ""),
       !!(job.error || job.skipped.length || response.error));
@@ -178,7 +188,7 @@ function displayScan(response, opening = false) {
   } else if (!rows.length) {
     status("No chats found in the Google AI Mode history panel.", true);
   } else {
-    status(opening ? "Page check passed. Delete command found." : "");
+    status("");
   }
 }
 
@@ -205,16 +215,15 @@ async function checkMenu(thread) {
   menuReady = false;
   mode = "preview";
   render();
-  status("Checking the chat menu…");
   const result = await request("preview", { thread });
-  if (!result.menuReady) throw new Error("Could not check the menu.");
+  if (!result.menuReady) throw new Error(result.error || "Could not check the menu.");
   menuReady = true;
 }
 
 async function refresh(opening) {
   mode = "scan";
   render();
-  status(opening ? "Checking the Google AI Mode page and chat history…" : "Reading chat history…");
+  status("Loading chat history…");
   let response;
   try {
     if (opening) {
@@ -230,9 +239,10 @@ async function refresh(opening) {
     $("filter").value = "";
     selected.clear();
     if (opening && response.rows?.length) await checkMenu(response.rows[0]);
-    displayScan(response, opening);
+    displayScan(response);
   } catch (error) {
     update(response?.rows || []);
+    if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(response?.batch);
     const result = response?.batch && !response.batch.running ? resultText(response.batch) + " " : "";
     status(result + "Deletion disabled. " + error.message, true);
   } finally {
