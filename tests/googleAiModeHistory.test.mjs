@@ -173,6 +173,21 @@ test("идентификаторы, одинаковые названия, за�
   assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
 });
 
+test("Google moves the menu out of the action button container after opening it", async () => {
+  const f = fixture({ unlinked: true, onOpen({ node, menu, document }) {
+    fiveActions({ node, menu }, { label: 'Удалить цепочку "Одинаковое название"' });
+    menu.firstElementChild.insertAdjacentHTML("afterend", '<button aria-haspopup="menu">More</button>');
+    node.querySelector('[id^="actions-button-"]').append(menu);
+    queueMicrotask(() => document.body.append(menu));
+  } });
+  const picked = (await f.call("scan")).rows[0];
+  const preview = await f.call("preview", picked);
+  assert.equal(preview.menuReady, true, f.warnings[0]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal((await f.call("delete", picked)).error, undefined);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
+});
+
 test("A unique new Google menu works without aria-controls or a menu ID", async () => {
   const f = fixture({ unlinked: true, maskMenu: true, onOpen(info) {
     fiveActions(info, { label: 'Удалить цепочку "Одинаковое название"' });
@@ -194,6 +209,10 @@ for (const [name, change] of [
   ["a generic command label", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить")],
   ["a different title", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат")],
   ["a second menu", ({menu}) => menu.insertAdjacentHTML("afterend", '<div role="menu"></div>')],
+  ["a second trigger outside the menu", ({node}) => {
+    const trigger = node.querySelector("button");
+    trigger.after(trigger.cloneNode(true));
+  }],
   ["two marked items", ({menu}) => menu.append(menu.lastElementChild.cloneNode(true))],
   ["another marked action with different text", ({menu}) => menu.firstElementChild.setAttribute("data-id", "deleteButton")],
   ["a foreign row", ({node, menu}) => node.nextElementSibling.append(menu)],

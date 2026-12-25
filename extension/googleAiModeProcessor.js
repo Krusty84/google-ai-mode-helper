@@ -235,7 +235,8 @@
       if (host.matches(c.control)) controls.add(host);
       else for (const el of all(host, c.control)) controls.add(el);
     }
-    const button = only([...controls]);
+    // Google first renders the menu inside the action button container.
+    const button = only([...controls].filter(el => !el.closest(c.popupMenu)));
     if (!button) return;
     checkOwner(button, thread);
     const action = button.closest(c.actionHost);
