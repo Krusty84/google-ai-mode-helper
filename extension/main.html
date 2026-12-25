@@ -26,17 +26,14 @@
         <button id="favorite" aria-label="Favorite filter" aria-pressed="false" disabled>☆</button>
       </div>
       <div id="favorites" role="group" aria-label="Favorite filters"></div>
-      <div class="line">
-        <label><input id="all" type="checkbox"> <span id="count">All unpinned chats</span></label>
-        <button id="load">Load all</button>
-      </div>
+      <label><input id="all" type="checkbox"> <span id="count">Select all</span></label>
     </section>
     <div id="list" aria-label="Chat list" role="group"></div>
     <p id="status" role="status" aria-live="polite"></p>
     <progress id="progress" hidden></progress>
   </main>
   <footer>
-    <button id="clear">Clear selection</button>
+    <button id="load">Load all</button>
     <button id="export" disabled>Export MD</button>
     <button id="review" class="danger">Delete</button>
     <button id="back" hidden>Back</button>

@@ -131,6 +131,8 @@ test("The popup identifies the extension and the search field", () => {
   const { document } = parseHTML(file("main.html"));
   assert.equal(document.documentElement.lang, "en");
   assert.equal(document.getElementById("filter").getAttribute("aria-label"), "Search by title");
+  assert.ok(!document.getElementById("clear"));
+  assert.equal(document.querySelector("footer button:first-child").id, "load");
   assert.equal(document.title, "Google AI Mode Helper");
   assert.equal(document.querySelector("h1").textContent, document.title);
 });
@@ -307,16 +309,38 @@ async function popup(opts = {}, f = fixture(opts)) {
     box.checked = !box.checked;
     box.dispatchEvent(Object.assign(new Event("click"), { shiftKey }));
   };
-  const selectAll = () => {
-    get("all").checked = true;
+  const selectAll = (checked = true) => {
+    get("all").checked = checked;
     get("all").onchange();
   };
   return { ...f, get, choose, boxes, selectAll, opened };
 }
 
+test("An unsupported tab shows a link to Google AI Mode in a new tab", async () => {
+  const { get, log } = await popup({ href: "https://example.org/" });
+  const status = get("status");
+  assert.equal(status.textContent, "Open Google AI Mode");
+  const link = status.querySelector("a");
+  assert.equal(link.href, "https://www.google.com/search?udm=50");
+  assert.equal(link.target, "_blank");
+  assert.equal(get("review").disabled, true);
+  assert.deepEqual(log, []);
+});
+
+test("Refresh replaces the AI Mode link when the history is available again", async () => {
+  const { get, location } = await popup();
+  location.href = "https://www.google.com/search?udm=14";
+  await get("refresh").onclick();
+  assert.equal(get("status").querySelector("a")?.textContent, "Open Google AI Mode");
+  location.href = url;
+  await get("refresh").onclick();
+  assert.equal(get("status").textContent, "");
+});
+
 test("Denied tab access leaves the history unchanged", async () => {
   const f = await popup({ denied: true });
   assert.match(f.get("status").textContent, /Access denied/);
+  assert.equal(f.get("load").disabled, true);
   assert.equal(f.get("status").classList.contains("loading"), false);
   assert.equal(f.get("review").disabled, true);
   assert.equal(f.get("export").disabled, true);
@@ -406,6 +430,7 @@ for (const json of [false, true]) test("Reopened ZIP export skips stale content 
   f.get("filter").value = "missing";
   f.get("filter").oninput();
   const pending = f.get("export").onclick();
+  assert.equal(f.get("load").hidden, true);
   assert.equal(f.get("status").classList.contains("loading"), false);
   assert.equal(f.get("progress").hidden, false);
   await wait(12);
@@ -1061,14 +1086,16 @@ for (const [name, change] of [
 test("общий выбор, отмена подтверждения, ручной выбор закреплённого", async () => {
   const { get, boxes, log, choose, selectAll } = await popup();
   assert.equal(boxes().length, 3);
-  assert.equal(get("count").textContent, "All unpinned chats (2)");
+  assert.equal(get("count").textContent, "Select all (2)");
   assert.equal(get("list").querySelector("em").textContent, "Pinned");
   selectAll();
   assert.equal(get("review").textContent, "Delete (2)");
   assert.deepEqual(boxes().map(t => t.checked), [true, false, true]);
   get("review").click();
+  assert.equal(get("load").hidden, true);
   assert.equal(boxes().length, 2);
   get("back").click();
+  assert.equal(get("load").hidden, false);
   assert.deepEqual(log, ["menu:a", "close:a"]);
   choose(1);
   get("review").click();
@@ -1079,6 +1106,48 @@ test("общий выбор, отмена подтверждения, ручно
   assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:b", "item:b", "confirm:b",
     "menu:c", "item:c", "confirm:c"]);
   assert.equal(get("status").textContent, "Removed 3 chats");
+});
+
+test("Select all adds visible unpinned chats and clears every selection without changing the filter", async () => {
+  const f = fixture();
+  f.list.querySelectorAll("a")[1].textContent = "Pinned";
+  const { get, boxes, choose, selectAll } = await popup({}, f);
+  choose(1);
+  choose(0);
+  get("filter").value = "название";
+  get("filter").oninput();
+  assert.equal(get("all").indeterminate, true);
+  selectAll();
+  assert.equal(get("all").checked, true);
+  assert.equal(get("export").textContent, "Export MD (3)");
+  selectAll(false);
+  assert.equal(get("filter").value, "название");
+  assert.deepEqual(boxes().map(t => t.checked), [false, false]);
+  assert.equal(get("export").textContent, "Export MD (0)");
+  assert.equal(get("review").textContent, "Delete (0)");
+  assert.equal(get("export").disabled, true);
+  assert.equal(get("review").disabled, true);
+});
+
+test("Select all (0) can clear hidden selections with no matches or only pinned matches", async () => {
+  const f = fixture();
+  f.list.querySelectorAll("a")[1].textContent = "Pinned";
+  const { get, choose, selectAll } = await popup({}, f);
+  for (const query of ["Pinned", "missing"]) {
+    get("filter").value = "";
+    get("filter").oninput();
+    choose(0);
+    get("filter").value = query;
+    get("filter").oninput();
+    assert.equal(get("count").textContent, "Select all (0)");
+    assert.equal(get("all").disabled, false);
+    assert.equal(get("all").checked, true);
+    selectAll(false);
+    assert.equal(get("all").checked, false);
+    assert.equal(get("all").disabled, true);
+    assert.equal(get("export").disabled, true);
+    assert.equal(get("status").textContent, query === "missing" ? "No matching chats." : "");
+  }
 });
 
 for (const json of [false, true]) test("Shift selection and stop after the current chat, JSON=" + json, async () => {
@@ -1187,6 +1256,7 @@ test("при тайм-ауте очередь не переходит ко вт�
 
 test("подгрузка сохраняет выбор и не добавляет новые чаты к удалению", async () => {
   const { get, list, boxes, choose, document } = await popup();
+  assert.equal(get("load").disabled, false);
   choose(0);
   const more = document.createElement("button");
   more.textContent = "Show more";
@@ -1196,9 +1266,11 @@ test("подгрузка сохраняет выбор и не добавляе�
   };
   list.parentElement.append(more);
   const pending = get("load").onclick();
+  assert.equal(get("load").hidden, true);
   assert.ok(get("status").classList.contains("loading"));
   assert.equal(get("progress").hidden, true);
   await pending;
+  assert.equal(get("load").hidden, false);
   assert.equal(get("status").classList.contains("loading"), false);
   assert.deepEqual(boxes().map(t => t.checked), [true, false, false, false]);
 });

@@ -24,7 +24,7 @@
 * { box-sizing: border-box }
 [hidden], #status:empty, #list:empty, footer:empty { display: none }
 body { margin: 0; width: 380px; font: 14px/1.4 system-ui, sans-serif; color: var(--text); background: var(--bg) }
-header, footer, .line, label { display: flex; align-items: center; gap: 10px }
+header, footer, label { display: flex; align-items: center; gap: 10px }
 header { padding: 16px 18px 12px }
 small { font: 700 10px system-ui; color: var(--green); letter-spacing: 1.4px }
 h1 { margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: -.3px }
@@ -44,8 +44,7 @@ input[type="checkbox"] { width: 16px; height: 16px; flex: none; accent-color: #1
 #favorite[aria-pressed="true"] { background: var(--selected) }
 #favorites:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-height: 94px; overflow-y: auto }
 #favorites button { padding: 4px 10px; border-radius: 16px; color: var(--green); overflow-wrap: anywhere }
-.line { justify-content: space-between; padding: 7px 0; color: var(--muted); font-size: 13px }
-#load { color: var(--green); border: none; padding: 7px }
+#tools label { width: fit-content; padding: 7px 0; color: var(--muted); font-size: 13px }
 label { cursor: pointer }
 #list { max-height: 254px; overflow-y: auto; border-top: 1px solid var(--edge); scrollbar-width: thin }
 #list label { padding: 11px 18px; border-bottom: 1px solid var(--edge) }
@@ -54,6 +53,7 @@ label { cursor: pointer }
 #list em { font: 600 11px system-ui; color: var(--green); margin-left: auto }
 #status { font-size: 13px; color: var(--muted); padding: 12px 18px; margin: 0; overflow-wrap: anywhere; max-height: 108px; overflow-y: auto; white-space: pre-line }
 #status.warning { color: var(--red) }
+#status a { color: var(--green) }
 #status.loading::after {
   content: "";
   display: block;
@@ -72,7 +72,7 @@ label { cursor: pointer }
 }
 progress { display: block; width: calc(100% - 36px); margin: 0 18px 14px; height: 6px; accent-color: #147253 }
 footer { justify-content: space-between; border-top: 1px solid var(--edge); padding: 12px 18px }
-#clear, #export, #review { padding-inline: 8px }
+#load, #export, #review { padding-inline: 8px }
 #export { color: var(--green); border-color: currentColor }
 .danger { color: var(--red); border-color: currentColor }
 .solid, .danger:enabled:hover { color: #fff; background: #b02332; border-color: transparent }
@@ -83,5 +83,5 @@ footer { justify-content: space-between; border-top: 1px solid var(--edge); padd
   button, label { min-height: 44px }
   input[type="search"] { font-size: 16px }
   input[type="checkbox"] { width: 20px; height: 20px }
-  .line, footer { flex-wrap: wrap }
+  footer { flex-wrap: wrap }
 }

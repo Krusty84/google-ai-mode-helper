@@ -38,7 +38,7 @@
   }
 
   function findPanel() {
-    if (!isAimURL(location.href)) fail("Open Google AI Mode.");
+    if (!isAimURL(location.href)) fail(c.openAiMode);
     return only(innermost(all(document, c.panel).filter(visible)));
   }
 

@@ -98,7 +98,8 @@ Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit
 If a chat menu stays open, tap outside the menu or press **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
 
-**All unpinned chats** selects only chats that match the filter and have no pin. Select pinned chats individually.
+**Select all** selects only unpinned chats that match the filter. Select pinned chats individually.
+Clear the **Select all** checkbox to remove all selections, including pinned and hidden chats. The filter stays in the field.
 A filter change keeps your selection. **Refresh list** updates the list without opening a chat menu.
 Refreshing the list or closing the popup clears an unconfirmed selection.
 

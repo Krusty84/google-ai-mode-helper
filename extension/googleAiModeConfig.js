@@ -26,6 +26,7 @@ globalThis.AIM_CONFIG = {
   paths: ["/search", "/search/"],
   startPaths: ["/", "/webhp"],
   mode: { parameter: "udm", value: "50" },
+  openAiMode: "Open Google AI Mode.",
   pageChanged: "Google AI Mode may have changed. Please check for extension updates.",
 
   panel: '[data-xid="aim-threads-view"], #aim-lhs-panel-threads-view-container',

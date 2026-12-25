@@ -20,8 +20,8 @@ let queue = [];
 let stopping = false;
 let batchId = null;
 
-function status(text, warning = false) {
-  $("status").textContent = text;
+function status(content, warning = false) {
+  $("status").replaceChildren(content);
   $("status").classList.toggle("warning", warning);
 }
 
@@ -64,14 +64,13 @@ function counters() {
   const matches = filtered();
   const plain = matches.filter(t => !t.pinned);
   const count = plain.filter(t => selected.has(t.id)).length;
-  $("all").disabled = !plain.length;
-  $("all").checked = !!count && count === plain.length;
+  $("all").disabled = !plain.length && !selected.size;
+  $("all").checked = selected.size > 0 && count === plain.length;
   $("all").indeterminate = count > 0 && count < plain.length;
-  $("count").textContent = "All unpinned chats (" + plain.length + ")";
+  $("count").textContent = "Select all (" + plain.length + ")";
   $("review").textContent = "Delete (" + selected.size + ")";
   $("export").textContent = "Export MD (" + selected.size + ")";
   $("export").disabled = !selected.size;
-  $("clear").disabled = !selected.size;
   $("review").disabled = !menuReady || !selected.size;
 }
 
@@ -82,7 +81,7 @@ function render() {
   $("refresh").disabled = !select || tabId === undefined;
   $("tools").hidden = !select || !rows.length;
   $("load").disabled = !rows.length;
-  $("clear").hidden = $("review").hidden = $("export").hidden = !select;
+  $("load").hidden = $("review").hidden = $("export").hidden = !select;
   $("review").disabled = !select || !menuReady || !selected.size;
   $("back").hidden = $("confirm").hidden = !review;
   $("confirm").disabled = !review;
@@ -261,7 +260,7 @@ async function refresh(opening) {
   try {
     if (opening) {
       const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!isAimURL(tab?.url)) throw new Error("Open Google AI Mode.");
+      if (!isAimURL(tab?.url)) throw new Error(AIM_CONFIG.openAiMode);
       tabId = tab.id;
       await browser.scripting.executeScript({
         target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
@@ -276,6 +275,14 @@ async function refresh(opening) {
     displayScan(response);
   } catch (error) {
     update(response?.rows || []);
+    if (error.message === AIM_CONFIG.openAiMode) {
+      const link = document.createElement("a");
+      link.href = "https://www.google.com/search?udm=50";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Open Google AI Mode";
+      return status(link, true);
+    }
     if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(response?.batch);
     const result = response?.batch && !response.batch.running ? resultText(response.batch) + " " : "";
     status(result + "Deletion disabled. " + error.message, true);
@@ -340,18 +347,14 @@ filter.oninput = () => {
   render();
 };
 $("all").onchange = () => {
-  for (const t of filtered()) {
-    if (t.pinned) continue;
-    if ($("all").checked) selected.add(t.id);
-    else selected.delete(t.id);
+  const matches = filtered();
+  if ($("all").checked) {
+    for (const t of matches) if (!t.pinned) selected.add(t.id);
+  } else {
+    selected.clear();
   }
   lastId = undefined;
-  status("");
-  render();
-};
-$("clear").onclick = () => {
-  selected.clear();
-  lastId = undefined;
+  status(matches.length ? "" : "No matching chats.");
   render();
 };
 $("review").onclick = () => {
