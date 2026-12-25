@@ -109,8 +109,8 @@ In the tab, the command script adds labels and title patterns to `AIM_CONFIG`.
 ## Key design decisions
 
 - **Keep execution in the tab.** A confirmed batch continues when the popup closes. Reopening the popup restores progress. [tests/googleAiModeHistory.test.mjs:383](../tests/googleAiModeHistory.test.mjs#L383) · [tests/googleAiModeHistory.test.mjs:1400](../tests/googleAiModeHistory.test.mjs#L1400)
-- **Check identity before each action.** The script checks the original row, ID, title, and pin status. It rejects ambiguous controls and blocked commands. [extension/googleAiModeProcessor.js:268](../extension/googleAiModeProcessor.js#L268) · [extension/googleAiModeProcessor.js:217](../extension/googleAiModeProcessor.js#L217) · [extension/googleAiModeProcessor.js:107](../extension/googleAiModeProcessor.js#L107)
-- **Exclude existing menus.** The script records visible menus before it clicks the chat button. It checks the linked menu, a new menu, or new items outside a menu. [extension/googleAiModeProcessor.js:192](../extension/googleAiModeProcessor.js#L192) · [extension/googleAiModeProcessor.js:206](../extension/googleAiModeProcessor.js#L206)
+- **Check identity before each action.** The script finds chats by `data-thread-id` in the history panel. It checks the original element, ID, title, and pin status. [Chat selection](../extension/googleAiModeProcessor.js#L49)
+- **Check the menu link.** The button must identify one new menu through `aria-controls`. The command or its wrapper must have `data-id="deleteButton"`. The script checks the link and command text again before it clicks. [Menu checks](../extension/googleAiModeProcessor.js#L222)
 - **Observe changes and keep a timer.** A `MutationObserver` wakes the check on DOM changes. The timer covers CSS transitions. [extension/googleAiModeProcessor.js:122](../extension/googleAiModeProcessor.js#L122)
 - **Limit diagnostic data.** Reports use step names and match flags. They omit chat titles, IDs, and URLs. [extension/googleAiModeProcessor.js:160](../extension/googleAiModeProcessor.js#L160) · [tests/googleAiModeHistory.test.mjs:1318](../tests/googleAiModeHistory.test.mjs#L1318)
 

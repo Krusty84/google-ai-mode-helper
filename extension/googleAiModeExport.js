@@ -6,8 +6,7 @@
 (() => {
   "use strict";
   const c = AIM_CONFIG;
-  const skip = 'button, [role="button"], nav, form, input, textarea, select, svg, script, style, noscript, iframe, ' +
-    'template, [role="menu"], [role="toolbar"], ' + c.hidden + ", " + c.sources;
+  const skip = [c.skip, c.hidden, c.sources].join(", ");
   const escape = text => text.replace(/([\\`*_[\]<>~])/g, "\\$1");
   // Collapse gaps between Markdown blocks without changing whitespace inside code.
   const clean = text => text.trim().replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1$|[ \t]+\n|\n{3,}/gm,
@@ -86,7 +85,7 @@
   }
 
   function references(node, sources) {
-    const anchors = node.matches("a") ? [node] : node.querySelectorAll("a[href]");
+    const anchors = node.matches(c.link) ? [node] : node.querySelectorAll(c.link);
     for (const a of anchors) {
       const url = urlOf(a.getAttribute("href"));
       if (url && !sources.has(url)) sources.set(url, escape((a.getAttribute("aria-label") || a.textContent).trim().replace(/\s+/g, " ")));
@@ -95,7 +94,7 @@
 
   // Google can store the destinations of citation buttons in data comments.
   function citations(node, sources) {
-    const ids = new Set([...node.querySelectorAll("[data-icl-uuid]")].map(el => el.getAttribute("data-icl-uuid")));
+    const ids = new Set([...node.querySelectorAll(c.citation)].map(el => el.getAttribute(c.attributes.citation)));
     if (!ids.size) return;
     function collect(value, matched = false) {
       if (typeof value === "string" && matched && /^https?:\/\//.test(value)) {
@@ -120,9 +119,14 @@
   // A display: contents wrapper has no box of its own.
   function shown(node) {
     if (node.closest(c.hidden)) return false;
-    const style = getComputedStyle(node);
-    return style.visibility === "visible" && (node.getClientRects().length > 0 ||
-      style.display === "contents" && node.parentElement.getClientRects().length > 0);
+    while (node) {
+      const style = getComputedStyle(node);
+      if (style.visibility !== "visible") return false;
+      if (node.getClientRects().length) return true;
+      if (style.display !== "contents") return false;
+      node = node.parentElement;
+    }
+    return false;
   }
 
   function read(root, title) {
@@ -137,11 +141,11 @@
       }
       if (!shown(node)) continue;
       if (node.matches(c.prompt)) {
-        const prompt = node.querySelector('.sJvql, .TPpW9, [role="heading"]') || node;
-        turn = { question: clean(children(prompt)), answer: [], sources: new Map() };
+        const prompt = node.querySelector(c.promptText) || node;
+        turn = { root: node.closest(c.turn), question: clean(children(prompt)), answer: [], sources: new Map() };
         turns.push(turn);
       } else {
-        if (!turn) return;
+        if (!turn || turn.root !== node.closest(c.turn)) return;
         const answer = clean(children(node));
         if (answer) turn.answer.push(answer);
         for (const source of node.querySelectorAll(c.sources)) references(source, turn.sources);

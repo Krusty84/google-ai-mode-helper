@@ -46,23 +46,39 @@
     return findPanel() || mismatch("Could not find the Google AI Mode history panel.");
   }
 
-  function readRow(row) {
-    const thread = row.matches(c.thread) ? row : only(all(row, c.thread));
-    const id = thread?.getAttribute(attr.id)?.trim();
+  const threadId = thread => thread.getAttribute(attr.id)?.trim();
+
+  function threadScope(thread) {
+    const root = thread.closest(c.panel);
+    let scope = thread.closest(c.row);
+    if (!scope) {
+      // Without a list item, only group metadata with the matching action control.
+      const host = document.getElementById(c.actionPrefix + threadId(thread));
+      if (!host) return thread;
+      scope = thread;
+      while (scope !== root && !scope.contains(host)) scope = scope.parentElement;
+    }
+    if (scope === root || !root.contains(scope)) return thread;
+    return scope === thread || all(scope, c.thread).length === 1 ? scope : thread;
+  }
+
+  function readThread(thread) {
+    const id = threadId(thread);
     if (!id) return;
+    const row = threadScope(thread);
     const heading = thread.querySelector(c.title)?.textContent?.trim();
     const title = heading || (thread.innerText || thread.textContent || thread.getAttribute(attr.label) ||
       row.innerText || "").trim().split("\n")[0].trim();
     if (!title) return;
     const pinned = row.matches(c.pin) || all(row, c.pin).some(el => !el.closest(c.pinExclude));
-    return { id, title, pinned, row, thread };
+    return { id, title, pinned, thread };
   }
 
   function scan(root) {
     const rows = new Map();
-    for (const row of all(root, c.row)) {
-      if (!visible(row)) continue;
-      const entry = readRow(row);
+    for (const thread of all(root, c.thread)) {
+      if (!visible(thread)) continue;
+      const entry = readThread(thread);
       if (!entry) continue;
       if (rows.has(entry.id)) mismatch("Duplicate chat ID. Reload the page.");
       rows.set(entry.id, entry);
@@ -70,10 +86,8 @@
     return rows;
   }
 
-  function selectedRow(root, id) {
-    const thread = only(all(root, c.thread).filter(el => el.getAttribute(attr.id)?.trim() === id));
-    const row = thread?.closest(c.row);
-    return row && root.contains(row) ? row : null;
+  function selectedThread(root, id) {
+    return only(all(root, c.thread).filter(el => threadId(el) === id));
   }
 
   function snapshot(root = panel()) {
@@ -87,18 +101,17 @@
 
   function activeIds() {
     const threads = all(document, c.thread).filter(el => el.closest(c.panel) && visible(el));
-    const active = threads.filter(el => el.matches(c.activeThread) || el.closest(c.row)?.matches(c.activeThread));
-    if (active.length) return new Set(active.map(el => el.getAttribute(attr.id).trim()));
+    const active = threads.filter(el => el.matches(c.activeThread) || threadScope(el).matches(c.activeThread));
+    if (active.length) return new Set(active.map(threadId));
     const route = new URL(location.href).searchParams.get("mtid");
-    if (route) return new Set([route]);
-    return new Set(threads.filter(el => el.matches(c.activeThreadClass)).map(el => el.getAttribute(attr.id).trim()));
+    return new Set(route ? [route] : []);
   }
 
   function activeChatId() {
     const ids = activeIds();
     if (!ids.size) {
-      for (const el of all(document, "[data-session-thread-id]").filter(visible)) {
-        const id = el.getAttribute("data-session-thread-id").trim();
+      for (const el of all(document, c.session).filter(visible)) {
+        const id = el.getAttribute(attr.session).trim();
         if (id) ids.add(id);
       }
     }
@@ -206,14 +219,38 @@
     }).join(" · ");
   }
 
-  async function useChatMenu(row, check, inspect, report, preview) {
+  function checkOwner(element, thread) {
+    const owner = element.closest(c.thread);
+    const row = element.closest(c.row);
+    if ((owner && owner !== thread) || (row && !row.contains(thread) && row.querySelector(c.thread))) fail(changed);
+  }
+
+  function menuButton(thread) {
+    const root = thread.closest(c.panel);
+    const scope = threadScope(thread);
+    const id = c.actionPrefix + threadId(thread);
+    const host = only(all(root, c.actionHost).filter(el => el.id === id));
+    const controls = new Set(all(scope, c.trigger));
+    if (host) {
+      if (host.matches(c.control)) controls.add(host);
+      else for (const el of all(host, c.control)) controls.add(el);
+    }
+    const button = only([...controls]);
+    if (!button) return;
+    checkOwner(button, thread);
+    const action = button.closest(c.actionHost);
+    if (action && action !== host) fail(changed);
+    return button;
+  }
+
+  async function useChatMenu(thread, check, inspect, report, preview) {
     report("⋮ button");
-    row.scrollIntoView({ block: "nearest", behavior: "instant" });
-    const button = () => only(all(row, c.trigger)) || only(all(row, c.triggerFallback));
+    thread.scrollIntoView({ block: "nearest", behavior: "instant" });
+    const button = () => menuButton(thread);
     // Hover styles can hide an explicit menu trigger even when its row has focus.
     const canOpen = el => el && !el.closest(c.hidden) && !el.closest(c.disabled) &&
       (el.matches(c.trigger) || rendered(el));
-    if (!visible(button())) readRow(row)?.thread.focus({ preventScroll: true });
+    if (!visible(button())) thread.focus({ preventScroll: true });
     const trigger = await wait(() => {
       check();
       const el = button();
@@ -223,38 +260,38 @@
     check();
     if (button() !== trigger || !canOpen(trigger) || dialogs().length) fail(changed);
 
-    const menuParts = c.menu + ", " + c.directItem;
-    const previous = new Set(all(document, menuParts).filter(visible));
-    const fresh = el => !previous.has(el) && visible(el);
-    const controls = () => trigger.getAttribute(attr.controls);
+    const controls = () => trigger.getAttribute(attr.controls)?.trim();
     const original = controls();
     if (original && visible(document.getElementById(original))) fail("Close the open menu first.");
+    const menuParts = c.menu + ", " + c.directItem;
+    const previous = new Set(all(document, original ? menuParts : menuParts + ", " + c.identified).filter(visible));
+    const fresh = el => !previous.has(el) && visible(el);
     report("Chat menu");
     trigger.click();
 
     let openedMenu, items;
     function locate() {
       check(true);
-      if (!row.contains(trigger) || (original && controls() !== original)) fail(changed);
+      if (button() !== trigger || trigger.closest(c.disabled) || (original && controls() !== original)) fail(changed);
       const id = controls();
-      const linked = id && document.getElementById(id);
-      const menu = linked || only(innermost(all(document, c.menu).filter(fresh)));
-      if (menu) {
-        if (!fresh(menu)) return;
-        if ((id && menu.id && menu.id !== id) || menu.contains(row) || menu.querySelector(c.thread)) fail(changed);
-        items = innermost(all(menu, c.menuItem).filter(fresh));
-      } else {
-        // Google can insert menu items without a menu container.
-        const roots = all(document, c.directItem).filter(el => fresh(el) && !el.closest(c.menu));
-        if (!roots.length) return;
-        items = innermost([...new Set(roots.flatMap(el => [el, ...all(el, c.menuItem)]))].filter(fresh));
-      }
+      if (!id || /\s/.test(id) || !document.getElementById(id)) return;
+      const menu = only(all(document, c.identified).filter(el => el.id === id));
+      if (!fresh(menu)) return;
+      checkOwner(menu, thread);
+      if (only(all(document, c.linked).filter(el => el.getAttribute(attr.controls).split(/\s+/).includes(id))) !== trigger ||
+          (openedMenu && openedMenu !== menu) || menu.contains(trigger) || menu.querySelector(c.thread)) fail(changed);
       openedMenu = menu;
-      const item = only(items.filter(el => inspect(el).match));
-      if (!item) return;
-      const owner = item.closest(c.row);
-      if ((owner && owner !== row && owner.querySelector(c.thread)) || item.closest(c.thread) ||
-          item.contains(trigger) || dialogs().some(dialog => !dialog.contains(item))) fail(changed);
+      // Check the whole command, even when a nested label matches the delete text.
+      const candidates = all(menu, c.menuItem + ", " + c.deleteMarker).filter(fresh);
+      items = innermost(candidates);
+      const item = only(items.filter(el => {
+        const info = inspect(el);
+        return info.match && info.short;
+      }));
+      const marker = item?.closest(c.deleteMarker);
+      if (!marker || marker === menu || !menu.contains(marker)) return;
+      if (candidates.some(el => el !== item && el.contains(item) && !inspect(el).match)) return;
+      if (dialogs().some(dialog => !dialog.contains(item))) fail(changed);
       return item;
     }
 
@@ -287,8 +324,8 @@
         }
         // Google can render unrelated lists while the menu closes.
         const remaining = el => fresh(el) && (el.getAttribute("role") !== "list" ||
-          el.id && el.id === controls() || all(el, c.menuItem).some(item => inspect(item).match));
-        await wait(() => visible(row) && !menuOpen() &&
+          all(el, c.menuItem).some(item => inspect(item).match));
+        await wait(() => visible(thread) && !menuOpen() && !visible(document.getElementById(openedMenu.id)) &&
           !dialogs().length && !all(document, menuParts).some(remaining),
           c.ms.menu, "Close the Google menu and reopen the popup.");
         check();
@@ -298,9 +335,7 @@
 
   function expandHistory(opening = false) {
     // At popup startup Google may create the history panel only after the click.
-    const sidebar = opening ? c.sidebar : c.sidebar + ":has(#" + c.panelId + ")";
-    const controls = [c.expand, sidebar + " " + c.openSidebar, c.openRail].join(", ");
-    const button = only(all(document, controls).filter(el => {
+    const button = only(all(document, c.historyButtons(opening)).filter(el => {
       if (!ready(el) || el.closest(c.row)) return false;
       const id = el.getAttribute(attr.controls);
       if (id === null) {
@@ -333,36 +368,36 @@
 
     report("Find chat");
     let expanded = false;
-    const { root, row } = await wait(() => {
+    const { root, thread } = await wait(() => {
       context();
       if (dialogs().length) fail("Close the Google dialog.");
       const root = findPanel();
-      const row = root && selectedRow(root, expected.id);
-      if (visible(row)) return { root, row };
+      const thread = root && selectedThread(root, expected.id);
+      if (visible(thread)) return { root, thread };
       if (!root && !expanded) expanded = expandHistory();
     }, c.ms.panel, "The selected chat is unavailable. Expand the history panel and reopen the popup.");
 
     // A modal can hide the panel from assistive technology while the row stays on screen.
     function check(overlay = false) {
       context();
-      if (!root.isConnected || !root.matches(c.panel) || selectedRow(root, expected.id) !== row) fail(changed);
-      if (overlay ? !rendered(row) : !visible(row) || findPanel() !== root) fail(changed);
-      const current = readRow(row);
+      if (!root.isConnected || !root.matches(c.panel) || selectedThread(root, expected.id) !== thread) fail(changed);
+      if (overlay ? !rendered(thread) : !visible(thread) || findPanel() !== root) fail(changed);
+      const current = readThread(thread);
       if (current?.id !== expected.id || current.title !== expected.title || current.pinned !== expected.pinned) fail(changed);
     }
 
     check();
     const inspect = actionMatcher(c.deleteLabels, expected.title);
-    const menuDialogs = await useChatMenu(row, check, inspect, report, preview);
+    const menuDialogs = await useChatMenu(thread, check, inspect, report, preview);
     if (preview) return;
 
     // Removing the open chat can reset mtid and rebuild the history panel.
     function removed() {
       context(true);
-      if (row.isConnected || dialogs().length) return false;
+      if (thread.isConnected || dialogs().length) return false;
       const current = findPanel();
       if (!current || (!active && current !== root)) return false;
-      return !all(current, c.thread).some(el => el.getAttribute(attr.id)?.trim() === expected.id);
+      return !all(current, c.thread).some(el => threadId(el) === expected.id);
     }
 
     let sawDialog = false;
@@ -400,7 +435,7 @@
     const rows = [...scan(root).values()];
     const button = action(root, c.more, actionMatcher(c.moreLabels));
     if (button) press(button);
-    else rows.at(-1)?.row.scrollIntoView({ block: "end", behavior: "instant" });
+    else rows.at(-1)?.thread.scrollIntoView({ block: "end", behavior: "instant" });
     await sleep(c.ms.load);
     return snapshot();
   }
@@ -447,17 +482,17 @@
 
   async function readChat(job, expected) {
     const root = findPanel();
-    let row = root && selectedRow(root, expected.id);
+    let thread = root && selectedThread(root, expected.id);
     // Narrow layouts can close the history panel when a chat opens.
     if (!root && !dialogs().length && expandHistory()) {
-      row = await wait(() => {
+      thread = await wait(() => {
         if (job.invalidated || !isAimURL(location.href)) fail(changed);
         const current = findPanel();
-        const match = current && selectedRow(current, expected.id);
+        const match = current && selectedThread(current, expected.id);
         if (visible(match)) return match;
       }, c.ms.panel);
     }
-    const entry = row && readRow(row);
+    const entry = thread && readThread(thread);
     if (!entry || entry.id !== expected.id) fail("Chat not in the history panel. Refresh the list.");
     if (norm(entry.title) !== norm(expected.title)) fail("Chat title changed. Refresh the list.");
 
@@ -468,17 +503,17 @@
       const answers = all(document, c.answer).filter(shown);
       // One conversation may have a separate turn root for each question.
       const hosts = all(document, c.conversation).filter(el => answers.length && answers.every(a => el.contains(a)));
-      const parent = answers[0]?.closest(c.turn)?.parentElement;
-      const root = only(innermost(hosts)) || (parent && answers.every(a => parent.contains(a)) ? parent : null);
+      const session = answers[0]?.closest(c.session);
+      const root = only(innermost(hosts)) || (session && answers.every(a => session.contains(a)) ? session : null);
       if (!root) {
         detail = (answers.length ? "No common chat container." : "No answer found.") + " Turns " + all(document, c.turn).length +
           ", prompts " + all(document, c.prompt).length + ", answers " + all(document, c.answer).length + ".";
         return;
       }
       const ids = activeIds();
-      const sessions = [root, ...all(root, "[data-session-thread-id]")];
+      const sessions = [root, ...all(root, c.session)];
       for (const el of sessions) {
-        const id = el.getAttribute("data-session-thread-id");
+        const id = el.getAttribute(attr.session);
         if (id && shown(el)) ids.add(id.trim());
       }
       if (ids.size === 1 && ids.has(expected.id)) return root;
@@ -492,10 +527,10 @@
     if (!(active.size === 1 && active.has(expected.id)) && !current()) {
       if (dialogs().length) fail("Close the Google dialog.");
       if (!ready(entry.thread)) fail("The chat button is unavailable.");
-      if (entry.thread.closest([c.trigger, c.triggerFallback, c.deleteMarker, c.directItem].join(", "))) {
+      if (entry.thread.closest([c.trigger, c.actionHost, c.directItem].join(", "))) {
         mismatch("The chat button matches a menu control.");
       }
-      const link = entry.thread.closest("a[href]");
+      const link = entry.thread.closest(c.link);
       if (link) {
         const url = new URL(link.getAttribute("href"), location.href);
         if (!isAimURL(url.href) || !c.paths.includes(url.pathname) ||
@@ -519,7 +554,7 @@
       const pending = root.matches(c.pending) || all(root, c.pending).some(el =>
         shown(el) && (el.closest(c.turn) || el.closest(c.answer) || el.querySelector(c.answer)));
       if (pending || all(root, c.answer).some(el => shown(el) && previous.has(el.textContent) &&
-          el.closest("[data-session-thread-id]")?.getAttribute("data-session-thread-id") !== expected.id)) {
+          el.closest(c.session)?.getAttribute(attr.session) !== expected.id)) {
         reason = pending ? "The answer is still loading." : "The previous answer is still visible.";
         text = null;
         return;
@@ -659,7 +694,7 @@
         await wait(findPanel, c.ms.sidebar, "Google did not show the AI Mode history panel.", mismatch);
         await wait(() => {
           const root = findPanel();
-          if (root) return all(root, c.row).some(row => visible(row) && readRow(row));
+          if (root) return all(root, c.thread).some(thread => visible(thread) && readThread(thread));
         }, c.ms.panel);
       }
       const root = panel();

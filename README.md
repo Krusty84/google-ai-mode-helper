@@ -83,6 +83,7 @@ Open the Markdown file and check both files in the ZIP archive. On iPad, test to
 3. Check the download and the result in the extension window. **Stop** ends the export after the current chat.
 
 For one selected chat, the browser downloads a `.md` file. For multiple selections, it downloads a ZIP file with one Markdown file per successful chat.
+If the extension cannot identify the questions and answers, it skips that chat, shows an error, and continues the export.
 
 ### Delete selected chats
 
@@ -91,7 +92,8 @@ For one selected chat, the browser downloads a `.md` file. For multiple selectio
 2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
 Each time you open the popup, the extension checks the page and the history panel.
-It opens the first chat menu and looks for one active command to delete that chat. It closes the menu without selecting a command.
+It opens the first chat menu and checks that the menu belongs to that chat.
+It checks the command marker and the text for deletion of one chat. It closes the linked menu without selecting a command.
 If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
 If the extension cannot identify a page element, it asks you to check for updates. For details, open the developer console for the Google tab.
 Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit chat titles, IDs, messages, and URLs.
@@ -121,24 +123,24 @@ In Firefox, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup if t
 ### Update Google page selectors
 
 If Google changes the page, inspect it in the affected browser and update [the test page](tests/googleAiModeHistory.test.mjs).
-Edit selectors in [the page configuration](extension/googleAiModeConfig.js). Prefer stable attributes to generated CSS classes.
+Edit selectors in [the page configuration](extension/googleAiModeConfig.js). Use stable attributes and roles. Do not use generated CSS classes or fixed nesting levels.
 Edit command labels, blocked commands, and title patterns in [the command list](extension/googleAiModeCommands.js).
 
 | Configuration fields | What to check |
 | --- | --- |
 | `origins`, `paths`, `startPaths`, `mode` | Check the URL and the mode parameter. The extension can read history on a start page. Chat links must use a search path. |
-| `panel`, `panelId`, `row`, `expand`, `sidebar`, `openSidebar`, `openRail` | Find the history panel and its rows. At startup, the extension can click a known sidebar button before Google creates the panel. |
-| `thread`, `title`, `attributes.id` | Check for a unique ID and the full title without a subtitle. The first line is the fallback title. |
-| `activeThread`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
+| `panel`, `panelId`, `expand`, `sidebar`, `openSidebar`, `openRail` | Find the history panel. At startup, the extension can click a known sidebar button before Google creates the panel. |
+| `thread`, `title`, `attributes.id`, `row` | Find each chat by its unique `data-thread-id` in the panel. A list item is optional. Check the full title without a subtitle. |
+| `activeThread`, `session`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
 | `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |
 | `pin`, `pinExclude` | Check the pin indicator and exclude icons inside buttons. |
-| `trigger`, `triggerFallback` | Check the menu button in the selected row. Look for `aria-haspopup` first. |
-| `menu`, `menuItem`, `attributes.controls`, `directItem` | Check the linked or newly opened menu. Look for new items outside the menu container. |
+| `trigger`, `actionPrefix`, `control` | Find one menu button for the selected chat. Check the chat ID in the action control ID if present. |
+| `menu`, `menuItem`, `attributes.controls` | The button must point to a unique menu ID through `aria-controls`. Ignore commands outside that menu. |
 | `decorative`, `icon`, `iconWords` | Exclude icon text from the command label. |
 | `dialog`, `confirm` | Find the Google confirmation dialog and its button. |
 | `attributes.label`, `deleteLabels`, `more`, `moreLabels` | Check exact labels for deleting one chat and loading more chats. |
 | `titleLabels`, `blockedLabels` | Match the full title in the accessible name. Block commands that clear all chats. |
-| `deleteMarker` | Use this marker for diagnostics only. It cannot authorize a click. |
+| `deleteMarker` | Require `data-id="deleteButton"` on the command or its wrapper in the linked menu. Check the link, marker, and command text again before the click. |
 | `hidden`, `disabled` | Check which controls are hidden or unavailable. |
 | `ms`, `loading` | Check delays in milliseconds and limits on loading attempts. |
 

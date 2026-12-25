@@ -75,7 +75,7 @@ function fixture(opts = {}) {
       const menu = document.createElement("div");
       menu.setAttribute("role", opts.unlinked ? "list" : "menu");
       menu.id = "menu-" + id;
-      menu.innerHTML = '<button>Удалить все</button><button role="menuitem"></button>';
+      menu.innerHTML = '<button>Удалить все</button><button role="menuitem" data-id="deleteButton"></button>';
       menu.lastElementChild.textContent = opts.label || "Удалить";
       if (opts.duplicate) menu.insertAdjacentHTML("beforeend", "<button>Удалить</button>");
       document.body.append(menu);
@@ -172,11 +172,52 @@ test("идентификаторы, одинаковые названия, за�
   assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
 });
 
-test("новое меню без aria-controls, удаление без диалога", async () => {
+test("A new menu without a link to the selected chat cannot authorize deletion", async () => {
   const f = fixture({ unlinked: true, immediate: true, label: "Delete thread" });
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.equal(result.error, undefined);
-  assert.deepEqual(f.log, ["menu:a", "item:a"]);
+  assert.ok(result.error);
+  assert.deepEqual(f.log, ["menu:a"]);
+});
+
+test("Chat IDs find the same controls without list items or fixed nesting", async () => {
+  const f = fixture();
+  for (const node of f.list.children) {
+    node.removeAttribute("role");
+    const link = node.querySelector("a");
+    const wrapper = f.document.createElement("section");
+    wrapper.innerHTML = "<div><div></div></div>";
+    wrapper.firstElementChild.firstElementChild.append(link);
+    node.append(wrapper);
+  }
+  const rows = (await f.call("scan")).rows;
+  assert.deepEqual(Array.from(rows, t => [t.id, t.pinned]), [["a", false], ["b", true], ["c", false]]);
+  assert.equal((await f.call("delete", rows[2])).error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("An action button associated with another chat is never clicked", async () => {
+  const f = fixture();
+  f.list.firstElementChild.querySelector("div").id = "actions-button-b";
+  assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
+  assert.deepEqual(f.log, []);
+});
+
+test("A generated class alone cannot identify the active chat", async () => {
+  const f = fixture();
+  f.list.querySelector("a").className = "qqMZif gkM3Zc";
+  assert.equal((await f.call("scan")).activeId, null);
+});
+
+test("A linked menu can open inside the selected thread container", async () => {
+  const f = fixture({onOpen({node, menu}) { node.append(menu); }});
+  const container = f.list.firstElementChild;
+  const title = container.querySelector("a");
+  title.removeAttribute("data-thread-id");
+  title.setAttribute("data-thread-title", "");
+  container.setAttribute("data-thread-id", "a");
+  const [picked] = (await f.call("scan")).rows;
+  assert.equal((await f.call("delete", picked)).error, undefined);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
 test("отсутствующий ID пропускается, повторяющийся ID блокирует операцию", async () => {
@@ -197,6 +238,25 @@ test("новое название, статус закрепления или ID
 });
 
 for (const [name, opts] of [
+  ["a marker inside a bulk command", { onOpen({menu}) {
+    const item = menu.lastElementChild;
+    item.removeAttribute("data-id");
+    item.innerHTML = '<span data-id="deleteButton">Удалить</span> все';
+  } }],
+  ["a nested label inside a marked bulk command", { onOpen({menu}) {
+    menu.lastElementChild.innerHTML = '<span data-value="delete">Удалить</span> все';
+  } }],
+  ["a command without text", { onOpen({menu}) {
+    menu.lastElementChild.textContent = "";
+    menu.lastElementChild.setAttribute("aria-label", "Удалить");
+  } }],
+  ["no marker on the linked command", { onOpen: ({menu}) => menu.lastElementChild.removeAttribute("data-id") }],
+  ["a marker outside the menu", { onOpen({menu}) {
+    menu.lastElementChild.removeAttribute("data-id");
+    menu.parentElement.setAttribute("data-id", "deleteButton");
+  } }],
+  ["duplicate menu IDs", { onOpen: ({menu}) => menu.after(menu.cloneNode(true)) }],
+  ["two triggers for one menu", { onOpen: ({node}) => node.nextElementSibling.querySelector("button").setAttribute("aria-controls", "menu-a") }],
   ["пункт удаления всей истории", { label: "Delete all" }],
   ["два пункта удаления", { duplicate: true }],
   ["смена URL", { onOpen: f => { f.location.href = url.replace("50", "14"); } }],
@@ -382,8 +442,8 @@ function exportFixture(opts = {}) {
 }
 
 function turn(id, body = "Answer " + id) {
-  return '<div class="CKgc1d" data-session-thread-id="' + id + '">' +
-    '<div class="ilZyRc R7mRQb"><span role="heading">Question ' + id + '</span><button>Copy</button></div>' +
+  return '<div data-xid="aim-mars-turn-root" data-session-thread-id="' + id + '">' +
+    '<div data-message-author-role="user"><span role="heading">Question ' + id + '</span><button>Copy</button></div>' +
     '<div data-xid="VpUvz">' + body + '</div></div>';
 }
 
@@ -393,7 +453,7 @@ test("Export MD works without Delete and preserves turns, formatting and per-ans
       '<pre><code class="language-js">  a();\n  b();</code></pre>' +
       '<table><tr><th>A</th><th>B</th></tr><tr><td>1|2</td><td>3</td></tr></table>' +
       '<a href="https://example.org/help">Help</a><button>Copy</button><span hidden>secret</span>' +
-      '<span class="WBgIic"><a href="https://example.org/doc">Doc</a></span>') +
+      '<span data-citation><a href="https://example.org/doc">Doc</a></span>') +
       turn(id, '<p>Next <code>step</code></p><aside data-xid="aim-aside-initial-corroboration-container">' +
       '<a href="https://example.org/next">Next source</a></aside>');
   } };
@@ -526,7 +586,7 @@ test("Stop during export finishes one chat and keeps the ZIP format", async () =
 test("Export uses the current chat, preserves code and collects only its cited URLs", async () => {
   const f = await popup({}, exportFixture());
   f.main.innerHTML = turn("a", '<p>Run</p><pre><code>foo\n\n\n  ```\nbar</code></pre>' +
-    '<span class="WBgIic"><button data-icl-uuid="p">Source</button></span>' +
+    '<span data-citation><button data-icl-uuid="p">Source</button></span>' +
     '<!--TgQPHd|||[["p","https://example.org/a"],["q","https://example.org/b"]]-->' +
     '<a href="javascript:alert(0)">ignored</a>');
   f.choose(0);
@@ -540,13 +600,25 @@ test("Export uses the current chat, preserves code and collects only its cited U
 
 test("Export checks session identity and does not save a partial last turn", async () => {
   const opts = { open(main, id) {
-    main.innerHTML = id === "a" ? turn("other") : turn(id) + '<div class="Ax52xb">Still loading</div>';
+    main.innerHTML = id === "a" ? turn("other") : turn(id) + '<div data-message-author-role="user">Still loading</div>';
   } };
   const f = await popup(opts, exportFixture(opts));
   f.selectAll();
   await f.get("export").onclick();
   assert.equal(f.downloads.length, 0);
   assert.match(f.get("status").textContent, /0 of 2.*#1.*#2/s);
+});
+
+test("Export cannot append an answer from an unrecognized turn to the previous question", async () => {
+  const opts = { open(main, id) {
+    main.innerHTML = turn(id) + '<div data-xid="aim-mars-turn-root">' +
+      '<div>Unknown question</div><div data-message-author-role="assistant">Second answer</div></div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 0);
+  assert.match(f.get("status").textContent, /0 of 1/);
 });
 
 test("Export does not click a menu command or leave Google AI Mode", async () => {
@@ -594,6 +666,16 @@ test("Export reads citation records from the matching turn outside the answer", 
   assert.match(md, /One.*https:\/\/example.org\/a.*Two/s);
 });
 
+test("Export recognizes a session heading and a marked answer without CSS classes", async () => {
+  const f = await popup({}, exportFixture());
+  f.main.innerHTML = '<div data-session-thread-id="a"><div><span role="heading">Question</span></div>' +
+    '<section><div data-xid="VpUvz">Answer</div></section></div>';
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  assert.match(await f.downloads[0].blob.text(), /## User\n\nQuestion\n\n## Google AI\n\nAnswer/);
+});
+
 test("Export reads the disabled current chat and two history chats in a shared turn root", async () => {
   const opts = { open(host, id) {
     host.innerHTML = '<div data-xid="aim-mars-turn-root" data-session-thread-id="' + id + '">' +
@@ -619,12 +701,12 @@ test("Export reads the disabled current chat and two history chats in a shared t
   }
 });
 
-test("Export reads the question and answer inside Google's shared tonYlb wrapper", async () => {
+test("Export uses authors after Google changes classes and adds wrappers", async () => {
   const opts = { open(main, id) {
-    main.innerHTML = '<div role="main"><div data-xid="aim-mars-turn-root"><div class="tonYlb">' +
-      '<div class="ilZyRc hzIy R7mRQb" hidden></div><div class="CKgc1d">' +
-      '<div class="ilZyRc R7mRQb"><div>Question ' + id + '</div></div>' +
-      '<div class="mZJni" jsname="KFl8ub" data-xid="VpUvz"><p>Answer ' + id + '</p></div>' +
+    main.innerHTML = '<div role="main"><div data-xid="aim-mars-turn-root"><div class="new">' +
+      '<div data-message-author-role="user" hidden></div><div class="wrapper">' +
+      '<div data-message-author-role="user"><div>Question ' + id + '</div></div>' +
+      '<div data-message-author-role="assistant"><p>Answer ' + id + '</p></div>' +
       '</div></div></div></div>';
   } };
   const f = await popup(opts, exportFixture(opts));
@@ -635,18 +717,19 @@ test("Export reads the question and answer inside Google's shared tonYlb wrapper
   assert.equal(md.slice(md.indexOf("## User")), "## User\n\nQuestion a\n\n## Google AI\n\nAnswer a\n");
 });
 
-test("Export ignores a hidden old host and reads the visible answer without jsname", async () => {
+test("Export skips a chat with only generated classes and continues with the next chat", async () => {
   const opts = { open(main, id) {
-    main.innerHTML = '<div hidden>' + turn("old") + '</div>' +
+    main.innerHTML = id === "c" ? turn(id) : '<div hidden>' + turn("old") + '</div>' +
       '<div class="CKgc1d"><div class="tonYlb">Question</div><div class="mZJni">New ' + id + '</div></div>';
   } };
   const f = await popup(opts, exportFixture(opts));
   f.choose(1);
+  f.choose(2);
   await f.get("export").onclick();
-  assert.match(f.get("status").textContent, /Exported 1 of 1/);
-  const md = await f.downloads[0].blob.text();
-  assert.match(md, /New b/);
-  assert.doesNotMatch(md, /Answer old/);
+  assert.match(f.get("status").textContent, /Exported 1 of 2.*#1.*changed/is);
+  const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer());
+  assert.equal(Object.keys(zip.files).length, 1);
+  assert.match(await Object.values(zip.files)[0].async("string"), /Answer c/);
 });
 
 test("Export reports separate row, identity and markup failures without chat data", async () => {
@@ -748,9 +831,10 @@ test("A new unrelated list does not keep a closed chat menu open", async () => {
 
 test("A replacement menu still blocks deletion after the original menu closes", async () => {
   const f = await popup({ onOpen({node, menu}) {
-    node.querySelector("button").addEventListener("click", () => {
+    // Linkedom can fire a new click listener during the opening click.
+    queueMicrotask(() => node.querySelector("button").addEventListener("click", () => {
       menu.ownerDocument.body.append(menu.cloneNode(true));
-    }, { once: true });
+    }, { once: true }));
   }});
   assert.match(f.get("status").textContent, /Close the Google menu/);
   assert.equal(f.get("review").disabled, true);
@@ -931,6 +1015,7 @@ test("A missing history panel does not show the previous menu failure", async ()
 });
 
 for (const [name, opts, detail] of [
+  ["a missing delete marker", { onOpen({menu}) { menu.lastElementChild.removeAttribute("data-id"); } }, /delete command/i],
   ["a bulk command", { label: "Delete all" }, /delete command/i],
   ["two delete commands", { duplicate: true }, /Multiple/],
   ["a disabled command", { onOpen({menu}) { menu.lastElementChild.disabled = true; } }, /unavailable/]
@@ -1049,6 +1134,17 @@ test("Keep the completed count if Google changes the menu during deletion", asyn
   assert.equal(f.get("status").textContent, "Removed 1 chat");
   assert.match(f.warnings[0], /Chat menu.*did not open a menu/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "menu:c"]);
+});
+
+test("A missing menu link during a batch stops before the next delete click", async () => {
+  const f = fixture({ immediate: true, onOpen({node}) {
+    if (node.querySelector('[data-thread-id="b"]')) node.querySelector("button").removeAttribute("aria-controls");
+  } });
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1);
+  assert.ok(job.error);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "menu:b"]);
 });
 
 for (const [name, change, reason] of [
@@ -1540,26 +1636,27 @@ test("служебный текст значка в пункте меню не �
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
-function detachedMenu({ menu, node, document }, tag = true) {
-  // The menu is outside the panel. Its trigger points to a missing element.
-  menu.removeAttribute("id");
+function detachedMenu({ menu, document }) {
   menu.removeAttribute("role");
   const button = menu.lastElementChild;
-  if (tag) {
-    const wrap = document.createElement("div");
-    wrap.setAttribute("data-id", "deleteButton");
-    menu.append(wrap);
-    wrap.append(button);
-    button.removeAttribute("role");
-  }
+  button.removeAttribute("data-id");
+  const wrap = document.createElement("div");
+  wrap.setAttribute("data-id", "deleteButton");
+  wrap.innerHTML = "<div><span></span></div>";
+  menu.append(wrap);
+  wrap.querySelector("span").append(button);
+  button.removeAttribute("role");
   button.innerHTML = '<svg aria-hidden="true"><title>Корзина</title></svg><span>Удалить</span>';
 }
 
-for (const tagged of [true, false]) test("отдельный пункт Google без role=menu, маркер " + tagged, async () => {
-  const f = fixture({onOpen: info => detachedMenu(info, tagged)});
+test("A detached command without the linked menu ID fails the preview", async () => {
+  const f = fixture({onOpen(info) {
+    detachedMenu(info);
+    info.menu.removeAttribute("id");
+  }});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
-  assert.equal(result.menuReady, true, result.error);
-  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal(result.error, pageChanged);
+  assert.deepEqual(f.log, ["menu:a"]);
 });
 
 test("при повторном появлении строки после нажатия нет сообщения об успешном удалении", async () => {
@@ -1598,8 +1695,8 @@ test("вынесенный пункт «Удалить все» и ранее в
 
 test("вынесенный пункт с неоднозначной подписью не нажат", async () => {
   const f = fixture({onOpen: info => {
-    detachedMenu(info, false);
-    info.menu.lastElementChild.setAttribute("aria-label", "Удалить всю историю");
+    detachedMenu(info);
+    info.menu.querySelector("[data-id] button").setAttribute("aria-label", "Удалить всю историю");
   }});
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
   assert.deepEqual(f.log, ["menu:a"]);
@@ -1663,7 +1760,7 @@ test("пять команд Google с aria-label из команды и назв
 });
 
 test("проверка пяти команд с заголовком не нажимает кнопку удаления", async () => {
-  const f = fixture({unlinked:true, onOpen: info => fiveActions(info, {text:"Delete"})});
+  const f = fixture({onOpen: info => fiveActions(info, {text:"Delete"})});
   const result = await f.call("preview", (await f.call("scan")).rows[2]);
   assert.equal(result.menuReady, true, result.error);
   assert.deepEqual(f.log, ["menu:c", "close:c"]);
@@ -1726,6 +1823,18 @@ test("при смене aria-label между проверкой и нажати
     setTimeout(() => info.menu.lastElementChild.firstElementChild.setAttribute("aria-label","Удалить Другой чат"), 3);
   }});
   f.context.AIM_CONFIG.ms.menuReady = 12;
+  const result = await f.call("delete", (await f.call("scan")).rows[0]);
+  assert.ok(result.error);
+  assert.deepEqual(f.log, ["menu:a"]);
+});
+
+for (const [name, change] of [
+  ["the marker disappears", ({menu}) => menu.lastElementChild.removeAttribute("data-id")],
+  ["the link disappears", ({node}) => node.querySelector("button").removeAttribute("aria-controls")],
+  ["the menu ID changes", ({menu}) => menu.id = "menu-c"]
+]) test("Stop before the delete click if " + name, async () => {
+  const f = fixture({onOpen(info) { setTimeout(() => change(info), 3); }});
+  f.context.AIM_CONFIG.ms.menuReady = 15;
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.ok(result.error);
   assert.deepEqual(f.log, ["menu:a"]);
