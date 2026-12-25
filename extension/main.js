@@ -55,6 +55,7 @@ function render() {
   $("confirm").disabled = !review;
   $("stop").hidden = !busy;
   $("stop").disabled = stopping;
+  $("status").classList.toggle("loading", mode === "scan" || mode === "preview" || mode === "load");
   $("progress").hidden = mode !== "delete" && mode !== "export";
   $("list").hidden = !select && !review;
   $("confirm").textContent = "Delete permanently (" + queue.length + ")";

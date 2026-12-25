@@ -48,6 +48,21 @@ label { cursor: pointer }
 #list em { font: 600 11px system-ui; color: var(--green); margin-left: auto }
 #status { font-size: 13px; color: var(--muted); padding: 12px 18px; margin: 0; overflow-wrap: anywhere; max-height: 108px; overflow-y: auto; white-space: pre-line }
 #status.warning { color: var(--red) }
+#status.loading::after {
+  content: "";
+  display: block;
+  height: 3px;
+  margin-top: 9px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, var(--green) 10% 90%, transparent) center / 33.333% 100% no-repeat var(--edge);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #status.loading::after { animation: load-chats 2.1s cubic-bezier(.36,.15,.64,.85) -.5s infinite }
+}
+@keyframes load-chats {
+  from { background-position: -50% center }
+  to { background-position: 150% center }
+}
 progress { display: block; width: calc(100% - 36px); margin: 0 18px 14px; height: 6px; accent-color: #147253 }
 footer { justify-content: space-between; border-top: 1px solid var(--edge); padding: 12px 18px }
 #clear, #export, #review { padding-inline: 8px }

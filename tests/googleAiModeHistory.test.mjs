@@ -315,6 +315,7 @@ async function popup(opts = {}, f = fixture(opts)) {
 test("Denied tab access leaves the history unchanged", async () => {
   const f = await popup({ denied: true });
   assert.match(f.get("status").textContent, /Access denied/);
+  assert.equal(f.get("status").classList.contains("loading"), false);
   assert.equal(f.get("review").disabled, true);
   assert.equal(f.get("export").disabled, true);
   assert.deepEqual(f.log, []);
@@ -403,6 +404,8 @@ for (const json of [false, true]) test("Reopened ZIP export skips stale content 
   f.get("filter").value = "missing";
   f.get("filter").oninput();
   const pending = f.get("export").onclick();
+  assert.equal(f.get("status").classList.contains("loading"), false);
+  assert.equal(f.get("progress").hidden, false);
   await wait(12);
   const reopened = await popup(opts, f);
   await pending;
@@ -959,11 +962,13 @@ test("Refresh reads the list and clears the selection without checking a menu", 
   f.list.firstElementChild.remove();
   const pending = f.get("refresh").onclick();
   assert.equal(f.get("status").textContent, "Loading chat history…");
+  assert.ok(f.get("status").classList.contains("loading"));
   assert.equal(f.get("review").disabled, true);
   assert.equal(f.get("confirm").disabled, true);
   await pending;
   assert.equal(f.boxes().length, 2);
   assert.equal(f.get("status").textContent, "");
+  assert.equal(f.get("status").classList.contains("loading"), false);
   assert.equal(f.get("review").disabled, true);
   assert.equal(f.get("review").textContent, "Delete (0)");
   f.choose(1);
@@ -1124,8 +1129,26 @@ test("подгрузка сохраняет выбор и не добавляе�
     more.remove();
   };
   list.parentElement.append(more);
-  await get("load").onclick();
+  const pending = get("load").onclick();
+  assert.ok(get("status").classList.contains("loading"));
+  assert.equal(get("progress").hidden, true);
+  await pending;
+  assert.equal(get("status").classList.contains("loading"), false);
   assert.deepEqual(boxes().map(t => t.checked), [true, false, false, false]);
+});
+
+test("Reopening the popup restores the loading indicator until the load stops", async () => {
+  const f = fixture();
+  f.context.AIM_CONFIG.ms.load = 40;
+  await f.call("load");
+  const { get, opened } = await popup({ observe: true }, f);
+  await wait(0);
+  assert.match(get("status").textContent, /Chats loaded — 3/);
+  assert.ok(get("status").classList.contains("loading"));
+  await get("stop").onclick();
+  await opened;
+  assert.match(get("status").textContent, /Stopped/);
+  assert.equal(get("status").classList.contains("loading"), false);
 });
 
 test("диалог временно скрывает панель истории от скринридера", async () => {
@@ -1197,10 +1220,15 @@ test("панель временно скрыта между выбором и н
 test("The popup checks the menu automatically without a trace or manual check button", async () => {
   let menuStatus;
   const f = await popup({ maskMenu: true, immediate: true, observe: true,
-    onOpen() { menuStatus = f.get("status").textContent; }
+    onOpen() {
+      menuStatus = f.get("status").textContent;
+      assert.ok(f.get("status").classList.contains("loading"));
+    }
   });
   const loadingStatus = f.get("status").textContent;
+  assert.ok(f.get("status").classList.contains("loading"));
   await f.opened;
+  assert.equal(f.get("status").classList.contains("loading"), false);
   assert.equal(loadingStatus, "Loading chat history…");
   assert.equal(menuStatus, loadingStatus);
   assert.ok(!f.get("trace"));
@@ -1773,6 +1801,8 @@ test("повторное открытие во время диалога вос�
   const reopened = await popup({observe: true}, f);
   await wait(3);
   assert.equal(reopened.get("progress").max, 3);
+  assert.equal(reopened.get("progress").hidden, false);
+  assert.equal(reopened.get("status").classList.contains("loading"), false);
   assert.equal(reopened.get("stop").hidden, false);
   assert.equal(reopened.get("confirm").hidden, true);
   await reopened.get("stop").onclick();
