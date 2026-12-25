@@ -6,7 +6,10 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
+const filter = $("filter");
+const star = $("favorite");
 const selected = new Set();
+let favorites;
 let tabId;
 let rows = [];
 let activeId;
@@ -23,8 +26,38 @@ function status(text, warning = false) {
 }
 
 function filtered() {
-  const query = $("filter").value.trim().toLowerCase();
+  const query = filter.value.trim().toLowerCase();
   return rows.filter(item => item.title.toLowerCase().includes(query));
+}
+
+function favoriteIndex() {
+  const query = filter.value.trim().toLowerCase();
+  return favorites.findIndex(text => text.toLowerCase() === query);
+}
+
+function updateStar() {
+  const saved = favoriteIndex() !== -1;
+  star.disabled = !filter.value.trim();
+  star.textContent = saved ? "★" : "☆";
+  star.title = saved ? "Remove filter from favorites" : "Add filter to favorites";
+  star.setAttribute("aria-pressed", String(saved));
+}
+
+function renderFavorites() {
+  const tags = $("favorites");
+  tags.replaceChildren();
+  for (const text of favorites) {
+    const tag = document.createElement("button");
+    tag.textContent = text.replace(/\s.*/s, "…");
+    tag.title = text;
+    tag.setAttribute("aria-label", text);
+    tag.dir = "auto";
+    tag.onclick = () => {
+      filter.value = text;
+      filter.oninput();
+    };
+    tags.append(tag);
+  }
 }
 
 function counters() {
@@ -236,7 +269,8 @@ async function refresh(opening) {
     }
     response = await request("scan", { opening });
     if (response.batch?.running) response = await monitor(response.batch);
-    $("filter").value = "";
+    filter.value = "";
+    updateStar();
     selected.clear();
     if (opening && response.rows?.length) await checkMenu(response.rows[0]);
     displayScan(response);
@@ -285,7 +319,22 @@ async function start(kind) {
 $("refresh").onclick = () => refresh(false);
 $("load").onclick = () => start("load");
 $("export").onclick = () => start("export");
-$("filter").oninput = () => {
+star.onclick = () => {
+  const text = filter.value.trim();
+  if (!text) return;
+  const index = favoriteIndex();
+  const next = index === -1 ? [...favorites, text] : favorites.toSpliced(index, 1);
+  try {
+    localStorage.setItem("favoriteFilters", JSON.stringify(next));
+  } catch {
+    return status("Could not save favorite filters.", true);
+  }
+  favorites = next;
+  renderFavorites();
+  updateStar();
+};
+filter.oninput = () => {
+  updateStar();
   lastId = undefined;
   status(rows.length && !filtered().length ? "No matching chats." : "");
   render();
@@ -330,4 +379,12 @@ $("stop").onclick = () => {
   status("Stopping after the current operation…");
   return stopBatch();
 };
+
+try {
+  const saved = JSON.parse(localStorage.getItem("favoriteFilters") || "[]");
+  favorites = saved.filter(text => typeof text === "string" && text.trim());
+} catch {
+  favorites = [];
+}
+renderFavorites();
 refresh(true);

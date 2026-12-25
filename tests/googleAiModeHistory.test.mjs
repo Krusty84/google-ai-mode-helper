@@ -293,7 +293,9 @@ async function popup(opts = {}, f = fixture(opts)) {
       }
     }
   };
-  const ctx = vm.createContext({ document, browser, URL, setTimeout });
+  const storage = opts.storage || new Map();
+  const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  const ctx = vm.createContext({ document, browser, URL, setTimeout, localStorage });
   vm.runInContext(config, ctx);
   ctx.AIM_CONFIG.ms.progress = 2;
   const opened = vm.runInContext(file("main.js"), ctx);
@@ -1090,6 +1092,70 @@ for (const json of [false, true]) test("Shift selection and stop after the curre
   await run;
   assert.deepEqual(log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
   assert.equal(get("status").textContent, "Removed 1 chat");
+});
+
+test("Favorite filters ignore blank input, case and outer spaces", async () => {
+  const { get } = await popup();
+  const filter = get("filter");
+  const star = get("favorite");
+  assert.equal(star.disabled, true);
+  filter.value = "   ";
+  filter.oninput();
+  assert.equal(star.disabled, true);
+  filter.value = "  Python  ";
+  filter.oninput();
+  star.click();
+  assert.equal(get("favorites").textContent, "Python");
+  filter.value = "python";
+  filter.oninput();
+  assert.equal(star.getAttribute("aria-pressed"), "true");
+  star.click();
+  assert.equal(get("favorites").children.length, 0);
+  assert.equal(star.getAttribute("aria-pressed"), "false");
+});
+
+test("Unavailable favorite storage does not block the title filter", async () => {
+  const blocked = () => { throw new Error("Storage blocked"); };
+  const { get, boxes } = await popup({ storage: { get: blocked, set: blocked } });
+  assert.equal(get("favorite").hidden, false);
+  get("filter").value = "Python";
+  get("filter").oninput();
+  get("favorite").click();
+  assert.match(get("status").textContent, /Could not save/);
+  assert.equal(get("favorites").children.length, 0);
+  assert.equal(boxes().length, 0);
+  get("filter").value = "";
+  get("filter").oninput();
+  assert.equal(boxes().length, 3);
+});
+
+test("Favorite filters with the same label apply and remove separate full queries", async () => {
+  const opts = { storage: new Map() };
+  const { get } = await popup(opts);
+  for (const text of ["Как установить Docker", "Как настроить Git"]) {
+    get("filter").value = text;
+    get("filter").oninput();
+    get("favorite").click();
+  }
+  const f = await popup(opts);
+  f.list.querySelector("a").textContent = "Как настроить Git сегодня";
+  await f.get("refresh").onclick();
+  const [docker, git] = f.get("favorites").children;
+  assert.equal(docker.textContent, "Как…");
+  assert.equal(git.textContent, "Как…");
+  assert.equal(docker.title, "Как установить Docker");
+  assert.equal(git.title, "Как настроить Git");
+  f.choose(1);
+  docker.click();
+  assert.equal(f.get("status").textContent, "No matching chats.");
+  git.click();
+  assert.equal(f.get("filter").value, git.title);
+  assert.equal(f.get("status").textContent, "");
+  assert.equal(f.boxes().length, 1);
+  assert.equal(f.get("export").textContent, "Export MD (1)");
+  f.get("favorite").click();
+  const tags = (await popup(opts)).get("favorites");
+  assert.deepEqual(Array.from(tags.children, tag => tag.title), [docker.title]);
 });
 
 test("фильтр не скрывает выбранный чат при подтверждении, название выводится как текст", async () => {

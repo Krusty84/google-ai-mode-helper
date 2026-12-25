@@ -70,6 +70,12 @@ Open the Markdown file and check both files in the ZIP archive. On iPad, test to
 5. Select a chat. To select a range with a keyboard, hold **Shift** and click the last chat in the range. On iPad, tap each chat that you want.
 6. Check the number of selected chats. The selection includes chats hidden by the filter.
 
+### Save a title filter
+
+1. Type a word or phrase in **Search by title**. Click **☆** to save it as a tag below the field.
+2. Click a tag to replace the current filter. For a phrase, the tag shows the first word and an ellipsis. Move the pointer over the tag to see the full phrase.
+3. To remove a favorite, click its tag and then click **★**. The filter stays in the field.
+
 ### Save selected chats
 
 1. Click **Export MD**. The extension opens each selected chat in the current Google AI Mode tab.

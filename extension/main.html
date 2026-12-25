@@ -21,7 +21,11 @@
   </header>
   <main>
     <section id="tools">
-      <input id="filter" type="search" placeholder="Search by title" aria-label="Search by title">
+      <div id="search">
+        <input id="filter" type="search" placeholder="Search by title" aria-label="Search by title">
+        <button id="favorite" aria-label="Favorite filter" aria-pressed="false" disabled>☆</button>
+      </div>
+      <div id="favorites" role="group" aria-label="Favorite filters"></div>
       <div class="line">
         <label><input id="all" type="checkbox"> <span id="count">All unpinned chats</span></label>
         <button id="load">Load all</button>

@@ -38,6 +38,12 @@ button:disabled { opacity: .48; cursor: default }
 input[type="search"] { width: 100%; background: var(--soft); padding: 9px 12px }
 input[type="checkbox"] { width: 16px; height: 16px; flex: none; accent-color: #147253 }
 #tools { padding: 0 18px }
+#search { display: flex; gap: 8px }
+#filter { min-width: 0 }
+#favorite { flex: none; width: 40px; padding: 0; font-size: 23px; line-height: 1; color: var(--green) }
+#favorite[aria-pressed="true"] { background: var(--selected) }
+#favorites:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; max-height: 94px; overflow-y: auto }
+#favorites button { padding: 4px 10px; border-radius: 16px; color: var(--green); overflow-wrap: anywhere }
 .line { justify-content: space-between; padding: 7px 0; color: var(--muted); font-size: 13px }
 #load { color: var(--green); border: none; padding: 7px }
 label { cursor: pointer }
