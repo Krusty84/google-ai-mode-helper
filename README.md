@@ -92,8 +92,9 @@ If the extension cannot identify the questions and answers, it skips that chat, 
 2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
 Each time you open the popup, the extension checks the page and the history panel.
-It opens the first chat menu and checks that the menu belongs to that chat.
-It checks the command marker and the text for deletion of one chat. It closes the linked menu without selecting a command.
+It opens the first chat menu. If the button has no `aria-controls`, its ID or its container ID must match `actions-button-<thread ID>`.
+In this case, only one new menu can appear. The command's `aria-label` must include the full title of the selected chat.
+It checks the command marker and the text for deletion of one chat. It closes the menu without selecting a command.
 If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
 If the extension cannot identify a page element, it asks you to check for updates. For details, open the developer console for the Google tab.
 Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit chat titles, IDs, messages, and URLs.
@@ -135,12 +136,13 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 | `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |
 | `pin`, `pinExclude` | Check the pin indicator and exclude icons inside buttons. |
 | `trigger`, `actionPrefix`, `control` | Find one menu button for the selected chat. Check the chat ID in the action control ID if present. |
-| `menu`, `menuItem`, `attributes.controls` | The button must point to a unique menu ID through `aria-controls`. Ignore commands outside that menu. |
+| `menu`, `menuItem`, `attributes.controls` | If the button has `aria-controls`, it must point to a unique menu ID. A broken or changed link stops deletion. |
+| `popupMenu`, `popupItem` | Without a link, require one new visible `role="menu"` and one marked `role="menuitem"` with the full chat title in its accessible name. |
 | `decorative`, `icon`, `iconWords` | Exclude icon text from the command label. |
 | `dialog`, `confirm` | Find the Google confirmation dialog and its button. |
 | `attributes.label`, `deleteLabels`, `more`, `moreLabels` | Check exact labels for deleting one chat and loading more chats. |
 | `titleLabels`, `blockedLabels` | Match the full title in the accessible name. Block commands that clear all chats. |
-| `deleteMarker` | Require `data-id="deleteButton"` on the command or its wrapper in the linked menu. Check the link, marker, and command text again before the click. |
+| `deleteMarker` | Require `data-id="deleteButton"` on the command or its wrapper. Check the menu, marker, and command text again before the click. |
 | `hidden`, `disabled` | Check which controls are hidden or unavailable. |
 | `ms`, `loading` | Check delays in milliseconds and limits on loading attempts. |
 

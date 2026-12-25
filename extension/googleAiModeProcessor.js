@@ -262,9 +262,11 @@
 
     const controls = () => trigger.getAttribute(attr.controls)?.trim();
     const original = controls();
+    const host = trigger.closest(c.actionHost);
+    if (original === "" || (!original && !host)) mismatch("Could not verify the chat menu button.");
     if (original && visible(document.getElementById(original))) fail("Close the open menu first.");
     const menuParts = c.menu + ", " + c.directItem;
-    const previous = new Set(all(document, original ? menuParts : menuParts + ", " + c.identified).filter(visible));
+    const previous = new Set(all(document, menuParts).filter(visible));
     const fresh = el => !previous.has(el) && visible(el);
     report("Chat menu");
     trigger.click();
@@ -272,14 +274,20 @@
     let openedMenu, items;
     function locate() {
       check(true);
-      if (button() !== trigger || trigger.closest(c.disabled) || (original && controls() !== original)) fail(changed);
-      const id = controls();
-      if (!id || /\s/.test(id) || !document.getElementById(id)) return;
-      const menu = only(all(document, c.identified).filter(el => el.id === id));
+      if (button() !== trigger || trigger.closest(c.disabled) || controls() !== original ||
+          trigger.closest(c.actionHost) !== host) fail(changed);
+      // Google can open a menu with no ID outside the history panel.
+      const popup = only(all(document, c.popupMenu).filter(fresh));
+      const menu = original ? document.getElementById(original) : popup;
       if (!fresh(menu)) return;
       checkOwner(menu, thread);
-      if (only(all(document, c.linked).filter(el => el.getAttribute(attr.controls).split(/\s+/).includes(id))) !== trigger ||
-          (openedMenu && openedMenu !== menu) || menu.contains(trigger) || menu.querySelector(c.thread)) fail(changed);
+      if ((popup && popup !== menu) || (openedMenu && openedMenu !== menu) ||
+          menu.contains(trigger) || menu.querySelector(c.thread)) fail(changed);
+      if (menu.id) {
+        const owner = only(all(document, c.linked).filter(el => el.getAttribute(attr.controls).split(/\s+/).includes(menu.id)));
+        if (only(all(document, c.identified).filter(el => el.id === menu.id)) !== menu ||
+            owner !== (original ? trigger : undefined)) fail(changed);
+      }
       openedMenu = menu;
       // Check the whole command, even when a nested label matches the delete text.
       const candidates = all(menu, c.menuItem + ", " + c.deleteMarker).filter(fresh);
@@ -290,6 +298,8 @@
       }));
       const marker = item?.closest(c.deleteMarker);
       if (!marker || marker === menu || !menu.contains(marker)) return;
+      if (!original && (!item.matches(c.popupItem) || previous.has(marker) || !inspect(item).withTitle ||
+          only(items.filter(el => el.closest(c.deleteMarker))) !== item)) return;
       if (candidates.some(el => el !== item && el.contains(item) && !inspect(el).match)) return;
       if (dialogs().some(dialog => !dialog.contains(item))) fail(changed);
       return item;
@@ -311,7 +321,7 @@
       const menuOpen = () => visible(openedMenu) || items.some(visible);
       if (preview && items && menuOpen()) {
         check(true);
-        if (button() !== trigger || trigger.closest(c.disabled) || (original && controls() !== original)) fail(changed);
+        if (button() !== trigger || trigger.closest(c.disabled) || controls() !== original) fail(changed);
         trigger.click();
         if (menuOpen()) await sleep(c.ms.menuReady);
         if (menuOpen()) {
@@ -325,7 +335,7 @@
         // Google can render unrelated lists while the menu closes.
         const remaining = el => fresh(el) && (el.getAttribute("role") !== "list" ||
           all(el, c.menuItem).some(item => inspect(item).match));
-        await wait(() => visible(thread) && !menuOpen() && !visible(document.getElementById(openedMenu.id)) &&
+        await wait(() => visible(thread) && !menuOpen() && !(openedMenu.id && visible(document.getElementById(openedMenu.id))) &&
           !dialogs().length && !all(document, menuParts).some(remaining),
           c.ms.menu, "Close the Google menu and reopen the popup.");
         check();

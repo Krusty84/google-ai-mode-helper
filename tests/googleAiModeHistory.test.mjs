@@ -73,10 +73,11 @@ function fixture(opts = {}) {
       log.push("menu:" + id);
       if (opts.focusRequired && !trigger.focused) return;
       const menu = document.createElement("div");
-      menu.setAttribute("role", opts.unlinked ? "list" : "menu");
-      menu.id = "menu-" + id;
+      menu.setAttribute("role", "menu");
+      if (!opts.unlinked) menu.id = "menu-" + id;
       menu.innerHTML = '<button>Удалить все</button><button role="menuitem" data-id="deleteButton"></button>';
       menu.lastElementChild.textContent = opts.label || "Удалить";
+      if (opts.unlinked) menu.lastElementChild.setAttribute("aria-label", 'Удалить цепочку "Одинаковое название"');
       if (opts.duplicate) menu.insertAdjacentHTML("beforeend", "<button>Удалить</button>");
       document.body.append(menu);
       openMenu = menu;
@@ -172,10 +173,63 @@ test("идентификаторы, одинаковые названия, за�
   assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
 });
 
-test("A new menu without a link to the selected chat cannot authorize deletion", async () => {
-  const f = fixture({ unlinked: true, immediate: true, label: "Delete thread" });
-  const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.ok(result.error);
+test("A unique new Google menu works without aria-controls or a menu ID", async () => {
+  const f = fixture({ unlinked: true, maskMenu: true, onOpen(info) {
+    fiveActions(info, { label: 'Удалить цепочку "Одинаковое название"' });
+    // The marker can be a boxless wrapper around the visible menu item.
+    info.menu.lastElementChild.getClientRects = () => [];
+  } });
+  const picked = (await f.call("scan")).rows[2];
+  assert.equal((await f.call("preview", picked)).menuReady, true);
+  assert.deepEqual(f.log, ["menu:c", "close:c"]);
+  assert.equal((await f.call("delete", picked)).error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "close:c", "menu:c", "item:c", "confirm:c"]);
+});
+
+for (const [name, change] of [
+  ["a list instead of a menu", ({menu}) => menu.setAttribute("role", "list")],
+  ["no menu item role", ({menu}) => menu.lastElementChild.removeAttribute("role")],
+  ["no delete marker", ({menu}) => menu.lastElementChild.removeAttribute("data-id")],
+  ["no title in the command", ({menu}) => menu.lastElementChild.removeAttribute("aria-label")],
+  ["a generic command label", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить")],
+  ["a different title", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат")],
+  ["a second menu", ({menu}) => menu.insertAdjacentHTML("afterend", '<div role="menu"></div>')],
+  ["two marked items", ({menu}) => menu.append(menu.lastElementChild.cloneNode(true))],
+  ["another marked action with different text", ({menu}) => menu.firstElementChild.setAttribute("data-id", "deleteButton")],
+  ["a foreign row", ({node, menu}) => node.nextElementSibling.append(menu)],
+  ["a menu linked to a different button", ({node, menu}) => {
+    menu.id = "other-menu";
+    node.nextElementSibling.querySelector("button").setAttribute("aria-controls", menu.id);
+  }],
+  ["a changed action ID", ({node}) => node.querySelector("div").id = "actions-button-b"],
+  ["a reused visible menu", ({menu, document}) => {
+    document.getElementById("unrelated").replaceChildren(menu.lastElementChild);
+    menu.remove();
+  }]
+]) test("Without aria-controls, block " + name, async () => {
+  const f = fixture({ unlinked: true, onOpen: change });
+  assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
+  assert.deepEqual(f.log, ["menu:a"]);
+});
+
+test("Without aria-controls, a generic menu button is insufficient", async () => {
+  const f = fixture({ unlinked: true });
+  const first = f.list.firstElementChild;
+  first.querySelector("div").removeAttribute("id");
+  first.querySelector("button").setAttribute("aria-haspopup", "menu");
+  assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
+  assert.deepEqual(f.log, []);
+});
+
+test("A second menu that appears before the click stops the batch", async () => {
+  const f = fixture({ unlinked: true, onOpen({menu}) {
+    setTimeout(() => menu.after(menu.cloneNode(true)), 3);
+  } });
+  f.context.AIM_CONFIG.ms.menuReady = 15;
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.ok(job.error);
+  assert.equal(job.done, 0);
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
@@ -1581,8 +1635,8 @@ test("A detached command inside an unrelated open menu is ignored", async () => 
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
-test("A delayed menu wakes the check before the fallback timer", async () => {
-  const f = fixture({ onOpen({menu}) {
+for (const unlinked of [false, true]) test("A delayed menu wakes the observer, unlinked=" + unlinked, async () => {
+  const f = fixture({ unlinked, onOpen({menu}) {
     menu.hidden = true;
     setTimeout(() => { menu.hidden = false; }, 5);
   }});
