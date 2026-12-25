@@ -61,13 +61,14 @@ label { cursor: pointer }
   margin-top: 9px;
   border-radius: 3px;
   background: linear-gradient(90deg, transparent, var(--green) 10% 90%, transparent) center / 33.333% 100% no-repeat var(--edge);
+  animation: load-chats 2.1s cubic-bezier(.36,.15,.64,.85) -.5s infinite;
 }
-@media (prefers-reduced-motion: no-preference) {
-  #status.loading::after { animation: load-chats 2.1s cubic-bezier(.36,.15,.64,.85) -.5s infinite }
+@media (prefers-reduced-motion: reduce) {
+  #status.loading::after { --load-start: 35%; --load-end: 65%; animation-direction: alternate }
 }
 @keyframes load-chats {
-  from { background-position: -50% center }
-  to { background-position: 150% center }
+  from { background-position: var(--load-start, -50%) center }
+  to { background-position: var(--load-end, 150%) center }
 }
 progress { display: block; width: calc(100% - 36px); margin: 0 18px 14px; height: 6px; accent-color: #147253 }
 footer { justify-content: space-between; border-top: 1px solid var(--edge); padding: 12px 18px }
