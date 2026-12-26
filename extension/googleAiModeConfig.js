@@ -55,6 +55,7 @@ globalThis.AIM_CONFIG = {
   pending: '[aria-busy="true"], [role="progressbar"], [data-streaming="true"], [data-complete="false"]',
   // The accessible name includes the full title without the subtitle.
   title: '[data-thread-title], [role="heading"]',
+  fullTitleAttributes: ["data-thread-title", "title"],
   pin: '[data-pinned="true"], [role="img"][aria-label]:not([aria-hidden="true"])',
   pinExclude: 'button, [role="button"], [role="menuitem"]',
   trigger: ':is(button, [role="button"]):is([aria-haspopup="menu"], [aria-haspopup="true"])',

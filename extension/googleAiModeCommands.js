@@ -5,8 +5,10 @@
 
 Object.assign(globalThis.AIM_CONFIG, {
   titleLabels: [
-    "{action} {title}", "{action}: {title}", "{action} «{title}»",
-    '{action} "{title}"', "{action} “{title}”", "{action} „{title}“",
+    "{action} {title}", "{action}: {title}",
+    ...["«»", '""', "“”", "„“", "‘’", "''"].flatMap(([open, close]) =>
+      ["{action} ", "{action}: "].flatMap(prefix =>
+        ["{title}", " {title} "].map(title => prefix + open + title + close))),
     "{title} löschen", "„{title}“ löschen", "{title} verwijderen", "{title} sil",
     "{title} मिटाएं", "{title} को मिटाएं", "{title} मिटाएँ", "{title} को मिटाएँ",
     "{title} মুছুন", "{title} মুছে ফেলুন", "{title} حذف کریں", "{title} को हटाएं",

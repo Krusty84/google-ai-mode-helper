@@ -100,6 +100,9 @@ If the extension cannot identify a page element, it asks you to check for update
 Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit chat titles, IDs, messages, and URLs.
 If a chat menu stays open, tap outside the menu or press **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
+If the command fails this check, the queue stops. The extension closes the menu only if it can still verify the menu and its owner.
+For a rejected label, `title present` means the label contains the title but fails the full command check.
+`title absent` means the label does not contain the full title after Unicode and whitespace normalization.
 
 **Select all** selects only unpinned chats that match the filter. Select pinned chats individually.
 Clear the **Select all** checkbox to remove all selections, including pinned and hidden chats. The filter stays in the field.
@@ -131,7 +134,7 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 | --- | --- |
 | `origins`, `paths`, `startPaths`, `mode` | Check the URL and the mode parameter. The extension can read history on a start page. Chat links must use a search path. |
 | `panel`, `panelId`, `expand`, `sidebar`, `openSidebar`, `openRail` | Find the history panel. At startup, the extension can click a known sidebar button before Google creates the panel. |
-| `thread`, `title`, `attributes.id`, `row` | Find each chat by its unique `data-thread-id` in the panel. A list item is optional. Check the full title without a subtitle. |
+| `thread`, `title`, `fullTitleAttributes`, `attributes.id`, `row` | Find each chat by its unique `data-thread-id` in the panel. A list item is optional. If a title ends with an ellipsis, use a unique matching full title from the heading or thread attributes. |
 | `activeThread`, `session`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
 | `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |
 | `pin`, `pinExclude` | Check the pin indicator and exclude icons inside buttons. |

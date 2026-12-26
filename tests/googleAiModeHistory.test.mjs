@@ -201,20 +201,20 @@ test("A unique new Google menu works without aria-controls or a menu ID", async 
   assert.deepEqual(f.log, ["menu:c", "close:c", "menu:c", "item:c", "confirm:c"]);
 });
 
-for (const [name, change] of [
+for (const [name, change, closeMenu = false] of [
   ["a list instead of a menu", ({menu}) => menu.setAttribute("role", "list")],
-  ["no menu item role", ({menu}) => menu.lastElementChild.removeAttribute("role")],
-  ["no delete marker", ({menu}) => menu.lastElementChild.removeAttribute("data-id")],
-  ["no title in the command", ({menu}) => menu.lastElementChild.removeAttribute("aria-label")],
-  ["a generic command label", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить")],
-  ["a different title", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат")],
+  ["no menu item role", ({menu}) => menu.lastElementChild.removeAttribute("role"), true],
+  ["no delete marker", ({menu}) => menu.lastElementChild.removeAttribute("data-id"), true],
+  ["no title in the command", ({menu}) => menu.lastElementChild.removeAttribute("aria-label"), true],
+  ["a generic command label", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить"), true],
+  ["a different title", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат"), true],
   ["a second menu", ({menu}) => menu.insertAdjacentHTML("afterend", '<div role="menu"></div>')],
   ["a second trigger outside the menu", ({node}) => {
     const trigger = node.querySelector("button");
     trigger.after(trigger.cloneNode(true));
   }],
-  ["two marked items", ({menu}) => menu.append(menu.lastElementChild.cloneNode(true))],
-  ["another marked action with different text", ({menu}) => menu.firstElementChild.setAttribute("data-id", "deleteButton")],
+  ["two marked items", ({menu}) => menu.append(menu.lastElementChild.cloneNode(true)), true],
+  ["another marked action with different text", ({menu}) => menu.firstElementChild.setAttribute("data-id", "deleteButton"), true],
   ["a foreign row", ({node, menu}) => node.nextElementSibling.append(menu)],
   ["a menu linked to a different button", ({node, menu}) => {
     menu.id = "other-menu";
@@ -228,7 +228,7 @@ for (const [name, change] of [
 ]) test("Without aria-controls, block " + name, async () => {
   const f = fixture({ unlinked: true, onOpen: change });
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, closeMenu ? ["menu:a", "close:a"] : ["menu:a"]);
 });
 
 test("Without aria-controls, a generic menu button is insufficient", async () => {
@@ -310,35 +310,35 @@ test("новое название, статус закрепления или ID
   assert.deepEqual(f.log, []);
 });
 
-for (const [name, opts] of [
+for (const [name, opts, closeMenu = false] of [
   ["a marker inside a bulk command", { onOpen({menu}) {
     const item = menu.lastElementChild;
     item.removeAttribute("data-id");
     item.innerHTML = '<span data-id="deleteButton">Удалить</span> все';
-  } }],
+  } }, true],
   ["a nested label inside a marked bulk command", { onOpen({menu}) {
     menu.lastElementChild.innerHTML = '<span data-value="delete">Удалить</span> все';
-  } }],
+  } }, true],
   ["a command without text", { onOpen({menu}) {
     menu.lastElementChild.textContent = "";
     menu.lastElementChild.setAttribute("aria-label", "Удалить");
-  } }],
-  ["no marker on the linked command", { onOpen: ({menu}) => menu.lastElementChild.removeAttribute("data-id") }],
+  } }, true],
+  ["no marker on the linked command", { onOpen: ({menu}) => menu.lastElementChild.removeAttribute("data-id") }, true],
   ["a marker outside the menu", { onOpen({menu}) {
     menu.lastElementChild.removeAttribute("data-id");
     menu.parentElement.setAttribute("data-id", "deleteButton");
-  } }],
+  } }, true],
   ["duplicate menu IDs", { onOpen: ({menu}) => menu.after(menu.cloneNode(true)) }],
   ["two triggers for one menu", { onOpen: ({node}) => node.nextElementSibling.querySelector("button").setAttribute("aria-controls", "menu-a") }],
-  ["пункт удаления всей истории", { label: "Delete all" }],
-  ["два пункта удаления", { duplicate: true }],
+  ["пункт удаления всей истории", { label: "Delete all" }, true],
+  ["два пункта удаления", { duplicate: true }, true],
   ["смена URL", { onOpen: f => { f.location.href = url.replace("50", "14"); } }],
   ["повторное использование строки", { onOpen: f => f.node.querySelector("a").setAttribute("data-thread-id", "x") }],
   ["вкладка скрыта при одиночной команде вне очереди", { onOpen: f => { f.document.hidden = true; } }]
 ]) test(name + " — остановка до удаления", async () => {
   const f = fixture(opts);
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, closeMenu ? ["menu:a", "close:a"] : ["menu:a"]);
 });
 
 test("уже открытый диалог не подтверждается", async () => {
@@ -1171,7 +1171,7 @@ test("A successful page check cannot authorize a changed command", async () => {
   assert.ok(f.get("status").classList.contains("warning"));
   assert.equal(f.get("status").textContent, pageChanged);
   assert.match(f.warnings.at(-1), /Chat menu.*Could not identify the delete command/);
-  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
   assert.equal(f.list.children.length, 3);
 });
 
@@ -1763,7 +1763,7 @@ test("вынесенный пункт «Удалить все» и ранее в
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.equal(result.error, pageChanged);
   assert.match(f.warnings[0], /Chat menu/);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("вынесенный пункт с неоднозначной подписью не нажат", async () => {
@@ -1772,7 +1772,7 @@ test("вынесенный пункт с неоднозначной подпис
     info.menu.querySelector("[data-id] button").setAttribute("aria-label", "Удалить всю историю");
   }});
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("отчёт об ошибке сохраняется в текущей вкладке без заголовков и URL", async () => {
@@ -1791,7 +1791,7 @@ test("подпись обёртки не заменяет проверку вл�
     info.menu.querySelector("[data-id] button").setAttribute("aria-label", "Удалить все");
   }});
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("ранее видимая команда вне меню не нажимается при пустом ответе Google", async () => {
@@ -1846,7 +1846,7 @@ for (const [text, label] of [
   const f = fixture({onOpen: info => fiveActions(info, {text, label})});
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.ok(result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("подзаголовок не входит в имя команды, кавычки и спецсимволы в заголовке сохранены", async () => {
@@ -1877,7 +1877,7 @@ for (const [text, title, label] of [
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.equal(result.error, pageChanged);
   assert.match(f.warnings[0], /blocked/);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("диагностика пяти команд не содержит названий, URL и содержимого атрибутов", async () => {
@@ -1898,11 +1898,11 @@ test("при смене aria-label между проверкой и нажати
   f.context.AIM_CONFIG.ms.menuReady = 12;
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.ok(result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
-for (const [name, change] of [
-  ["the marker disappears", ({menu}) => menu.lastElementChild.removeAttribute("data-id")],
+for (const [name, change, closeMenu = false] of [
+  ["the marker disappears", ({menu}) => menu.lastElementChild.removeAttribute("data-id"), true],
   ["the link disappears", ({node}) => node.querySelector("button").removeAttribute("aria-controls")],
   ["the menu ID changes", ({menu}) => menu.id = "menu-c"]
 ]) test("Stop before the delete click if " + name, async () => {
@@ -1910,7 +1910,7 @@ for (const [name, change] of [
   f.context.AIM_CONFIG.ms.menuReady = 15;
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.ok(result.error);
-  assert.deepEqual(f.log, ["menu:a"]);
+  assert.deepEqual(f.log, closeMenu ? ["menu:a", "close:a"] : ["menu:a"]);
 });
 
 async function waitForJob(f) {
@@ -2227,4 +2227,101 @@ test("замедление таймера сверх лимита во врем�
   const job = await waitForJob(f);
   assert.equal(job.done, 1, job.error);
   assert.deepEqual(f.log, ["menu:a","item:a","confirm:a"]);
+});
+
+test("A rejected five-item menu releases the panel before the popup scans again", async () => {
+  const f = await popup({ unlinked: true, maskMenu: true, onOpen(info) {
+    if (info.node.querySelector('[data-thread-id="c"]')) {
+      fiveActions(info, { label: 'Удалить цепочку "Другой чат"' });
+    }
+  } });
+  f.selectAll();
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.equal((await f.call("report")).batch.done, 1);
+  assert.match(f.warnings[0], /New items — 5.*deleteButton, text ✓, aria ≠, title absent/);
+  assert.equal(f.warnings.length, 1, f.warnings.join("\n"));
+  assert.equal(f.boxes().length, 2);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:c", "close:c"]);
+  assert.doesNotMatch(f.warnings[0], /Другой чат|Одинаковое/);
+});
+
+for (const [title, label] of [
+  ["Старый чат", "Удалить цепочку: «Старый чат»"],
+  ["Старый чат", 'Удалить цепочку " Старый чат "'],
+  ["Старый чат", 'Удалить цепочку "Старыи\u0306 чат"'],
+  ["Запрос\nв две строки", "Удалить цепочку «Запрос в две строки»"]
+]) test("Match the complete chat title: " + JSON.stringify(label), async () => {
+  const f = fixture({ unlinked: true, maskMenu: true, onOpen(info) {
+    fiveActions(info, { title, label });
+  } });
+  f.list.querySelector("a").textContent = title;
+  const [picked] = (await f.call("scan")).rows;
+  assert.equal(picked.title, title);
+  assert.equal((await f.call("delete", picked)).error, undefined, f.warnings[0]);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
+});
+
+test("Use the full tooltip for an abbreviated heading and recheck it before deletion", async () => {
+  const f = fixture({ unlinked: true, onOpen({menu}) {
+    menu.lastElementChild.setAttribute("aria-label", "Удалить цепочку «Старый чат про антенну»");
+  } });
+  const a = f.list.querySelector("a");
+  a.innerHTML = '<span role="heading" title="Старый чат про антенну">Старый чат…</span>';
+  const [picked] = (await f.call("scan")).rows;
+  assert.equal(picked.title, "Старый чат про антенну");
+  assert.equal((await f.call("preview", picked)).menuReady, true);
+  a.firstElementChild.setAttribute("title", "Старый чат про приёмник");
+  assert.ok((await f.call("delete", picked)).error);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A common prefix cannot authorize a different title, even with conflicting tooltips", async () => {
+  const f = fixture({ unlinked: true, maskMenu: true, onOpen({menu}) {
+    menu.lastElementChild.setAttribute("aria-label", "Удалить цепочку: «Старый чат про приёмник»");
+  } });
+  const a = f.list.querySelector("a");
+  a.innerHTML = '<span data-thread-title="Старый чат про антенну">Старый чат…</span>';
+  a.setAttribute("title", "Старый чат про приёмник");
+  const [picked] = (await f.call("scan")).rows;
+  assert.equal(picked.title, "Старый чат…");
+  assert.ok((await f.call("delete", picked)).error);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("An unknown action containing the title cannot authorize deletion", async () => {
+  const f = fixture({ unlinked: true, onOpen(info) {
+    fiveActions(info, { label: 'Удалить все чаты: «Одинаковое название»' });
+  } });
+  assert.equal((await f.call("delete", (await f.call("scan")).rows[0])).error, pageChanged);
+  assert.match(f.warnings[0], /aria ≠, title present/);
+  assert.doesNotMatch(f.warnings[0], /Одинаковое/);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A failed batch waits for delayed panel visibility after Escape", async () => {
+  const f = fixture({ maskMenu: true, stuckMenu: true, unlinked: true, onOpen({menu, node}) {
+    menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат");
+    menu.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      menu.remove();
+      setTimeout(() => node.closest("aside").parentElement.removeAttribute("aria-hidden"), 10);
+    });
+  } });
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.equal(job.error, pageChanged);
+  assert.equal((await f.call("scan")).rows.length, 3);
+  assert.equal(f.warnings.length, 1);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("A new dialog during command detection prevents any cleanup click", async () => {
+  const f = fixture({ unlinked: true, onOpen({document, menu}) {
+    menu.lastElementChild.setAttribute("aria-label", "Другой чат");
+    setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<div role="dialog"><button>Delete</button></div>'), 4);
+  } });
+  assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
+  assert.deepEqual(f.log, ["menu:a"]);
 });

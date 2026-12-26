@@ -10,7 +10,7 @@
   const attr = c.attributes;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const all = (root, selector) => [...root.querySelectorAll(selector)];
-  const norm = text => (text || "").replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const norm = text => (text || "").normalize("NFC").replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   const fail = message => { throw new Error(message); };
   const changed = "The history changed. Refresh the list and check your selection.";
   class PageMismatch extends Error {}
@@ -62,13 +62,31 @@
     return scope === thread || all(scope, c.thread).length === 1 ? scope : thread;
   }
 
+  function threadTitle(thread, row) {
+    const heading = thread.querySelector(c.title);
+    const text = heading?.textContent?.trim() || (!thread.childElementCount && thread.textContent?.trim()) ||
+      (thread.innerText || thread.textContent || thread.getAttribute(attr.label) ||
+        row.innerText || "").trim().split("\n")[0].trim();
+    // Only expand a visibly abbreviated title from the same row, never from a menu.
+    const ellipsis = /(?:…|\.\.\.)$/;
+    if (!ellipsis.test(text)) return text;
+    const prefix = text.replace(ellipsis, "").trim();
+    if (!prefix) return text;
+    const titles = new Set();
+    for (const el of [heading, thread]) {
+      for (const name of c.fullTitleAttributes) {
+        const value = el?.getAttribute(name)?.trim();
+        if (value?.startsWith(prefix) && value.length > prefix.length && !ellipsis.test(value)) titles.add(value);
+      }
+    }
+    return titles.size === 1 ? [...titles][0] : text;
+  }
+
   function readThread(thread) {
     const id = threadId(thread);
     if (!id) return;
     const row = threadScope(thread);
-    const heading = thread.querySelector(c.title)?.textContent?.trim();
-    const title = heading || (thread.innerText || thread.textContent || thread.getAttribute(attr.label) ||
-      row.innerText || "").trim().split("\n")[0].trim();
+    const title = threadTitle(thread, row);
     if (!title) return;
     const pinned = row.matches(c.pin) || all(row, c.pin).some(el => !el.closest(c.pinExclude));
     return { id, title, pinned, thread };
@@ -156,7 +174,8 @@
         (short && (!label || names.has(label) || withTitle)) ||
         (!text && names.has(label))
       );
-      return { match, enabled, denied, short, withTitle, hasLabel: !!label };
+      return { match, enabled, denied, short, withTitle, hasLabel: !!label,
+        containsTitle: !!fullTitle && label.includes(fullTitle) };
     };
   }
 
@@ -214,7 +233,10 @@
       if (info.denied) flags.push("blocked");
       if (info.short) flags.push("text ✓");
       if (info.withTitle) flags.push("title ✓");
-      if (info.hasLabel && !info.withTitle && !info.match) flags.push("aria ≠");
+      if (info.hasLabel && !info.withTitle && !info.match) {
+        flags.push("aria ≠");
+        if (info.short) flags.push(info.containsTitle ? "title present" : "title absent");
+      }
       return (index + 1) + " " + (flags.join(", ") || "—");
     }).join(" · ");
   }
@@ -273,7 +295,7 @@
     trigger.click();
 
     let openedMenu, items;
-    function locate() {
+    function locateMenu() {
       check(true);
       if (button() !== trigger || trigger.closest(c.disabled) || controls() !== original ||
           trigger.closest(c.actionHost) !== host) fail(changed);
@@ -289,6 +311,13 @@
         if (only(all(document, c.identified).filter(el => el.id === menu.id)) !== menu ||
             owner !== (original ? trigger : undefined)) fail(changed);
       }
+      if (dialogs().some(dialog => !dialog.contains(menu))) fail(changed);
+      return menu;
+    }
+
+    function locate() {
+      const menu = locateMenu();
+      if (!menu) return;
       openedMenu = menu;
       // Check the whole command, even when a nested label matches the delete text.
       const candidates = all(menu, c.menuItem + ", " + c.deleteMarker).filter(fresh);
@@ -302,10 +331,10 @@
       if (!original && (!item.matches(c.popupItem) || previous.has(marker) || !inspect(item).withTitle ||
           only(items.filter(el => el.closest(c.deleteMarker))) !== item)) return;
       if (candidates.some(el => el !== item && el.contains(item) && !inspect(el).match)) return;
-      if (dialogs().some(dialog => !dialog.contains(item))) fail(changed);
       return item;
     }
 
+    let commandStarted = false;
     try {
       const item = await wait(locate, c.ms.menu, () => items
         ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items, inspect)
@@ -315,20 +344,18 @@
       if (preview) return;
       report("Delete command");
       const menuDialogs = new Set(dialogs());
+      commandStarted = true;
       press(item);
       return menuDialogs;
     } finally {
-      // Close only the menu that this check opened, even if its command was invalid.
+      // An unrecognized command can leave the history aria-hidden during the next scan.
+      // Never toggle a replacement menu or interfere with a pending deletion.
       const menuOpen = () => visible(openedMenu) || items.some(visible);
-      if (preview && items && menuOpen()) {
-        check(true);
-        if (button() !== trigger || trigger.closest(c.disabled) || controls() !== original) fail(changed);
+      if (!commandStarted && openedMenu && menuOpen() && locateMenu() === openedMenu) {
         trigger.click();
         if (menuOpen()) await sleep(c.ms.menuReady);
-        if (menuOpen()) {
-          check(true);
-          const target = items.find(visible) || openedMenu;
-          if (button() !== trigger || dialogs().some(dialog => !dialog.contains(target))) fail(changed);
+        if (menuOpen() && locateMenu() === openedMenu) {
+          const target = items.find(el => openedMenu.contains(el) && visible(el)) || openedMenu;
           target.dispatchEvent(new KeyboardEvent("keydown", {
             key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true
           }));
