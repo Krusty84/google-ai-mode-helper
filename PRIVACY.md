@@ -20,3 +20,11 @@ It does not sync these filters between devices. To remove a saved filter, click 
 
 The extension uses the controls on the Google page to load history, open chats for export, and delete selected chats.
 Google processes these requests. Deletion starts only after you confirm it and continues if you close the popup.
+
+## Optional debug log
+
+**Debug log** is off by default. It records relative times, counts, positions, changes to controls and the result of menu checks.
+The report includes the extension version and browser family and major version. It omits chat titles, messages, identifiers,
+URLs, raw labels and page HTML. The extension keeps up to 256 events in memory in the Google tab.
+Closing the popup does not clear the log. Reload or close the Google tab, or use **Clear**, to discard it.
+**Save JSON** downloads a local copy. The extension does not send this file anywhere. Clearing the log leaves downloaded copies on disk.

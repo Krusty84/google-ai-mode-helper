@@ -49,6 +49,7 @@ function fixture(opts = {}) {
     browser: { runtime: { onMessage: { addListener(fn) { assert.ok(!handle); handle = fn; } } } }
   });
   vm.runInContext(config, context);
+  vm.runInContext(file("googleAiModeDebug.js"), context);
   vm.runInContext(commands, context);
   Object.assign(context.AIM_CONFIG.ms, { poll: 1, panel: 55, sidebar: 100, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
   vm.runInContext(driver, context);
@@ -127,6 +128,112 @@ function fixture(opts = {}) {
   for (const node of list.children) bind(node);
   return { document, list, log, warnings, call, handle, context, location };
 }
+
+const debugRequest = (f, action) => f.handle({ channel: "google-ai-mode-helper-v1", op: "debug", action });
+
+test("Debug log is off by default, tab-local, and independent of the popup", async () => {
+  const f = fixture();
+  const view = await popup({}, f);
+  assert.equal(view.get("saveDebug").disabled, true);
+  assert.equal((await debugRequest(f, "save")).log.events.length, 0);
+  view.get("debug").checked = true;
+  await view.get("debug").onchange();
+  assert.equal(view.get("debugState").textContent, "Recording");
+  const second = await popup({}, f);
+  assert.equal(second.get("debug").checked, true);
+  const { log } = await debugRequest(f, "save");
+  assert.ok(log.events.some(e => e.event === "begin" && e.preview));
+  assert.ok(!log.events.some(e => e.event === "before-click"));
+  assert.equal((await debugRequest(fixture(), "status")).count, 0);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
+});
+
+test("The first menu failure survives cleanup, another scan, and reopening the popup", async () => {
+  const secret = "PRIVATE-4207";
+  const f = fixture({ maskMenu: true, unlinked: true, onOpen({menu}) {
+    menu.lastElementChild.setAttribute("aria-label", "Delete https://private.test/" + secret);
+    menu.lastElementChild.className = secret;
+    menu.lastElementChild.setAttribute("role", secret);
+  } });
+  const a = f.list.querySelector("a");
+  a.textContent = secret;
+  a.setAttribute("data-thread-id", secret);
+  f.list.querySelector("div[id]").id = "actions-button-" + secret;
+  await debugRequest(f, "enable");
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  const { log } = await debugRequest(f, "save");
+  assert.equal(log.captured, true);
+  const end = log.events.at(-1);
+  assert.equal(end.reason, "command-not-recognized");
+  assert.equal(end.ordinal, 1);
+  assert.equal(end.total, 3);
+  assert.ok(log.events.some(e => e.event === "candidates" && e.flags.some(x =>
+    x.marked && x.short && x.hasLabel && !x.withTitle)));
+  assert.ok(log.events.some(e => e.event === "before-menu-cleanup" && !e.visiblePanels));
+  assert.doesNotMatch(JSON.stringify(log), /PRIVATE|Одинаковое|private.test|https:|actions-button|Удалить|<button/);
+  const reopened = await popup({}, f);
+  assert.equal(reopened.get("debugState").textContent, "Captured");
+  assert.equal(reopened.get("saveDebug").disabled, false);
+  assert.deepEqual((await debugRequest(f, "save")).log, log);
+  await reopened.get("clearDebug").onclick();
+  const cleared = await debugRequest(f, "status");
+  assert.equal(cleared.count, 0);
+  assert.ok(!cleared.active && !cleared.captured);
+});
+
+test("Log the detached trigger before a hidden panel can mask the failure", async () => {
+  const f = fixture({ maskMenu: true, onOpen({node}) {
+    node.querySelector("button").remove();
+  } });
+  await debugRequest(f, "enable");
+  await f.call("start", (await f.call("scan")).rows);
+  await waitForJob(f);
+  assert.ok((await f.call("scan")).error);
+  const { log } = await debugRequest(f, "save");
+  assert.equal(log.events.at(-1).step, "Chat menu");
+  assert.ok(log.events.some(e => e.state?.trigger === "detached"));
+  assert.ok(!log.events.some(e => e.event === "before-click"));
+  assert.deepEqual(f.log, ["menu:a"]);
+});
+
+test("Saving a live log does not replay a click or expose data in progress messages", async () => {
+  const f = fixture({ delay: 20 });
+  await debugRequest(f, "enable");
+  await f.call("start", [(await f.call("scan")).rows[0]]);
+  const running = await debugRequest(f, "save");
+  assert.equal(running.log.events.at(-1).event, "live-snapshot");
+  assert.ok(!("log" in (await f.call("report"))));
+  assert.equal((await waitForJob(f)).done, 1);
+  const { log } = await debugRequest(f, "save");
+  assert.deepEqual(Array.from(log.events.filter(e => e.event === "before-click"), e => e.step),
+    ["Delete command", "Google confirmation"]);
+  assert.equal(log.events.at(-1).event, "complete");
+  assert.equal(log.events.at(-1).matches, 0);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
+});
+
+test("Paused logs do not collect events, and the ring buffer keeps the last failure", async () => {
+  const f = fixture();
+  const t = (await f.call("scan")).rows[0];
+  await debugRequest(f, "enable");
+  const paused = await debugRequest(f, "pause");
+  await f.call("preview", t);
+  assert.equal((await debugRequest(f, "status")).count, paused.count);
+  for (let i = 0; i < 260; i++) {
+    await debugRequest(f, "enable");
+    await debugRequest(f, "pause");
+  }
+  await debugRequest(f, "enable");
+  f.list.querySelector("a").scrollIntoView = () => { throw new Error("PRIVATE-ERROR-42"); };
+  await f.call("preview", t);
+  const { log } = await debugRequest(f, "save");
+  assert.equal(log.events.length, 256);
+  assert.ok(log.dropped > 0);
+  assert.equal(log.events.at(-1).reason, "other");
+  assert.doesNotMatch(JSON.stringify(log), /PRIVATE/);
+});
 
 test("The popup identifies the extension and the search field", () => {
   const { document } = parseHTML(file("main.html"));
@@ -424,7 +531,7 @@ async function popup(opts = {}, f = fixture(opts)) {
           for (const name of files) vm.runInContext(file(name), f.context);
           return;
         }
-        assert.deepEqual(Array.from(files), ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]);
+        assert.deepEqual(Array.from(files), ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeDebug.js", "googleAiModeProcessor.js"]);
       }
     }
   };

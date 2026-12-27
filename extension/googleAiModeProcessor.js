@@ -220,7 +220,9 @@
 
   function press(control) {
     if (!ready(control)) fail(changed);
+    debug.click(control, false);
     control.click();
+    debug.click(control, true);
   }
 
   const dialogs = () => innermost(all(document, c.dialog).filter(visible));
@@ -293,7 +295,9 @@
     const previous = new Set(all(document, menuParts).filter(visible));
     const fresh = el => !previous.has(el) && visible(el);
     report("Chat menu");
+    debug.watch(thread, trigger);
     trigger.click();
+    debug.mark("menu-click-returned");
 
     let openedMenu, items;
     function locateMenu() {
@@ -323,6 +327,7 @@
       // Check the whole command, even when a nested label matches the delete text.
       const candidates = all(menu, c.menuItem + ", " + c.deleteMarker).filter(fresh);
       items = innermost(candidates);
+      debug.candidates(menu, items, inspect);
       const item = only(items.filter(el => {
         const info = inspect(el);
         return info.match && info.short;
@@ -351,6 +356,7 @@
     } finally {
       // An unrecognized command can leave the history aria-hidden during the next scan.
       // Never toggle a replacement menu or interfere with a pending deletion.
+      if (!commandStarted) debug.mark("before-menu-cleanup");
       const menuOpen = () => visible(openedMenu) || items.some(visible);
       if (!commandStarted && openedMenu && menuOpen() && locateMenu() === openedMenu) {
         trigger.click();
@@ -405,6 +411,7 @@
       if (!verifying || !active || withoutThread(location.href) !== withoutThread(href)) fail(changed);
     }
 
+    debug.begin(preview ? "preview" : "delete", expected, job);
     report("Find chat");
     let expanded = false;
     const containsAll = (ids, entries) => entries.every(entry => ids.has(entry.id));
@@ -522,8 +529,11 @@
   let batch = null;
   let serial = 0;
 
+  const debug = globalThis.createAimDebug({ c, visible, threadId, readThread });
+
   function record(step) {
     last.steps.push(step);
+    debug.stage(step);
   }
 
   function progress() {
@@ -686,9 +696,11 @@
         history = rows;
         completed.add(thread.id);
         job.done++;
+        debug.finish();
         last.state = "done";
       }
     } catch (error) {
+      if (job.kind !== "export") debug.failure(error, job.kind);
       if (last && job.kind === "delete") last.state = "stopped";
       const step = job.kind === "delete" && last?.steps.at(-1);
       job.error = errorText(error, step);
@@ -733,9 +745,14 @@
   }
 
   async function run(message) {
+    // The popup must be able to save a log while a batch is running or the panel is hidden.
+    if (message.op === "debug") return debug.control(message.action);
     if (message.op === "report") return { report: last, batch: progress() };
     if (message.op === "stop") {
-      if (batch?.running && batch.id === message.id) batch.stopping = true;
+      if (batch?.running && batch.id === message.id) {
+        if (batch.kind !== "export") debug.mark("stop-requested");
+        batch.stopping = true;
+      }
       return { batch: progress(), report: last };
     }
     if (message.op === "scan" && batch?.running) return { batch: progress(), report: last };
@@ -745,7 +762,10 @@
     }
     if (message.op === "start" || message.op === "load" || message.op === "export") {
       try { return startBatch(message); }
-      catch (error) { return { error: errorText(error) }; }
+      catch (error) {
+        if (message.op !== "export") debug.failure(error, "start");
+        return { error: errorText(error) };
+      }
     }
     busy = true;
     const operation = message.op === "delete" || message.op === "preview";
@@ -756,6 +776,7 @@
     try {
       if (operation) {
         const rows = await processThread(message.thread, last.preview, record);
+        debug.finish();
         last.state = "done";
         return last.preview ? { menuReady: true, report: last } : { rows, report: last };
       }
@@ -776,6 +797,7 @@
       if (!rows.length && all(root, c.row + ", " + c.thread).some(visible)) mismatch("Could not read the history rows.");
       return { rows, activeId: activeChatId(), report: last, batch: progress() };
     } catch (error) {
+      if (operation || message.op === "scan" || message.op === "more") debug.failure(error, message.op);
       if (operation) last.state = "stopped";
       const step = operation && last.steps.at(-1);
       return { error: errorText(error, step), report: last, batch: progress() };

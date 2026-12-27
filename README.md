@@ -112,6 +112,19 @@ Refreshing the list or closing the popup clears an unconfirmed selection.
 Loading stops after three attempts without new chats or 80 steps. Slow loading can limit the list.
 If Google replaces rows while you load more chats, check the list again.
 
+### Record a deletion problem
+
+1. Open the extension and turn on **Debug log** before selecting chats. Use disposable chats for tests.
+2. Follow the normal steps. A deletion is permanent even when logging is on.
+3. If the operation fails or stalls, keep the same Google tab open. Click **Save JSON** in the extension.
+   You can reopen the popup. Do not refresh the Google page before saving.
+4. Review the file before sharing it. **Clear** erases the in-memory log and turns off recording.
+
+The log keeps the last 256 events. It freezes on the first failure (**Captured**).
+To record another attempt, clear the log and enable recording again. Uncheck **Debug log** to pause without clearing.
+A captured log contains relative timings, queue position, control checks and changes to the page structure.
+A click returning does not prove that Google accepted a command. The log records the confirmation and removal checks separately.
+
 ### Google interface languages
 
 - Arabic, Bengali, Chinese (Simplified and Traditional), Czech, Danish, Dutch, English, Filipino, Finnish, French, German.

@@ -148,6 +148,33 @@ async function request(op, data = {}) {
   return response;
 }
 
+// Debug controls never open a menu or change a batch.
+async function debugControl(action) {
+  const box = $("debug"), save = $("saveDebug"), clear = $("clearDebug");
+  box.disabled = save.disabled = clear.disabled = true;
+  try {
+    const state = await request("debug", { action });
+    $("debugTools").hidden = false;
+    box.checked = state.active;
+    box.disabled = state.captured;
+    save.disabled = clear.disabled = !state.count;
+    $("debugState").textContent = state.captured ? "Captured" : state.active ? "Recording" : state.count ? "Paused" : "";
+    if (action !== "save") return;
+    const link = document.createElement("a");
+    const log = { ...state.log, version: browser.runtime.getManifest().version };
+    link.download = "google-ai-mode-debug.json";
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(log, null, 2)], { type: "application/json" }));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  } catch {
+    $("debugState").textContent = "Unavailable";
+  }
+}
+
+$("debug").onchange = () => debugControl($("debug").checked ? "enable" : "pause");
+$("saveDebug").onclick = () => debugControl("save");
+$("clearDebug").onclick = () => debugControl("clear");
+
 function resultText(job) {
   if (job.kind === "export") {
     const count = job.error || (job.stopping ? "Stopped. " : "") +
@@ -264,8 +291,9 @@ async function refresh(opening) {
       if (!isAimURL(tab?.url)) throw new Error(AIM_CONFIG.openAiMode);
       tabId = tab.id;
       await browser.scripting.executeScript({
-        target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
+        target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeDebug.js", "googleAiModeProcessor.js"]
       });
+      await debugControl("status");
     }
     response = await request("scan", { opening });
     if (response.batch?.running) response = await monitor(response.batch);
@@ -289,6 +317,7 @@ async function refresh(opening) {
     status(result + "Deletion disabled. " + error.message, true);
   } finally {
     finishMonitoring();
+    if (!$("debugTools").hidden) await debugControl("status");
   }
 }
 
@@ -321,6 +350,7 @@ async function start(kind) {
   } finally {
     queue = [];
     finishMonitoring();
+    if (!$("debugTools").hidden) await debugControl("status");
   }
 }
 

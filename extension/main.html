@@ -40,5 +40,13 @@
     <button id="confirm" class="danger solid" hidden>Delete permanently</button>
     <button id="stop" hidden>Stop</button>
   </footer>
+  <div id="debugTools" hidden>
+    <label title="Record menu and history checks in this tab until the first error or reload.">
+      <input id="debug" type="checkbox"> Debug log
+    </label>
+    <span id="debugState" role="status"></span>
+    <button id="saveDebug" disabled>Save JSON</button>
+    <button id="clearDebug" disabled>Clear</button>
+  </div>
 </body>
 </html>

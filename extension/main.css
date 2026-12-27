@@ -85,3 +85,8 @@ footer { justify-content: space-between; border-top: 1px solid var(--edge); padd
   input[type="checkbox"] { width: 20px; height: 20px }
   footer { flex-wrap: wrap }
 }
+
+#debugTools:not([hidden]) { display: flex; align-items: center; gap: 8px; padding: 8px 18px; border-top: 1px solid var(--edge); font-size: 13px }
+#debugTools label { gap: 6px }
+#debugState { flex: 1; color: var(--muted); font-size: 12px }
+#debugTools button { font-size: 12px; padding: 6px 9px }
