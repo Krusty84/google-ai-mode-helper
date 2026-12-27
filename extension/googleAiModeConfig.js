@@ -81,7 +81,7 @@ globalThis.AIM_CONFIG = {
   attributes: { id: "data-thread-id", label: "aria-label", controls: "aria-controls", session: "data-session-thread-id", citation: "data-icl-uuid" },
 
   ms: {
-    poll: 100, progress: 350, panel: 3000, sidebar: 6000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
+    poll: 100, scroll: 150, progress: 350, panel: 3000, sidebar: 6000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
     menuReady: 120, confirmReady: 250, settle: 1600, load: 1000, chat: 20000, chatReady: 1400
   },
   loading: { maxSteps: 80, idleSteps: 3 }

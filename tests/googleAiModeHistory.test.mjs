@@ -1204,7 +1204,7 @@ test("Keep the completed count if Google changes the menu during deletion", asyn
   f.selectAll();
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.equal(f.get("status").textContent, "Removed 1 chat");
+  assert.equal(f.get("status").textContent, "Removed 1 of 2. " + pageChanged);
   assert.match(f.warnings[0], /Chat menu.*did not open a menu/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "menu:c"]);
 });
@@ -2000,7 +2000,7 @@ test("Show only the confirmed count when history changes during removal", async 
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.match((await f.call("report")).batch.error, /Verify removal.*history changed/);
-  assert.equal(f.get("status").textContent, "Removed 2 chats");
+  assert.match(f.get("status").textContent, /Removed 2 of 3.*Verify removal.*history changed/);
   assert.ok(f.get("status").classList.contains("warning"));
 });
 
@@ -2324,4 +2324,132 @@ test("A new dialog during command detection prevents any cleanup click", async (
   } });
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
   assert.deepEqual(f.log, ["menu:a"]);
+});
+
+test("Reacquire the oldest row by ID when scrolling replaces the link", async () => {
+  const f = fixture();
+  const link = f.list.lastElementChild.querySelector("a");
+  link.scrollIntoView = () => {
+    const replacement = link.cloneNode(true);
+    link.remove();
+    setTimeout(() => f.list.lastElementChild.prepend(replacement), 5);
+  };
+  await f.call("start", [(await f.call("scan")).rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1, job.error);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("Recheck title and pin after scrolling, even if the ID is unchanged", async () => {
+  for (const change of [
+    link => { link.textContent = "Different"; },
+    link => link.parentElement.setAttribute("data-pinned", "true")
+  ]) {
+    const f = fixture();
+    const link = f.list.lastElementChild.querySelector("a");
+    link.scrollIntoView = () => {
+      const replacement = link.cloneNode(true);
+      link.replaceWith(replacement);
+      change(replacement);
+    };
+    await f.call("start", [(await f.call("scan")).rows[2]]);
+    assert.ok((await waitForJob(f)).error);
+    assert.deepEqual(f.log, []);
+  }
+});
+
+test("Continue a sparse batch through panel replacements and delayed rows", async () => {
+  const f = fixture({ onRemoved({ list, document }) {
+    const next = document.createElement("aside");
+    next.setAttribute("data-xid", "aim-threads-view");
+    list.parentElement.replaceWith(next);
+    setTimeout(() => next.append(list), 6);
+  } });
+  for (let i = 0; i < 30; i++) {
+    f.list.children[1].insertAdjacentHTML("beforebegin", row("recent-" + i));
+    f.list.lastElementChild.insertAdjacentHTML("beforebegin", row("old-" + i));
+  }
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[0], rows[31], rows[62]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 3, job.error);
+  assert.equal(f.list.children.length, 60);
+  assert.deepEqual(f.log.filter(s => s.startsWith("confirm:")), ["confirm:a", "confirm:b", "confirm:c"]);
+});
+
+test("Do not count unloading a page of history as deleting the oldest chat", async () => {
+  const f = fixture({ onRemoved({ list }) {
+    list.lastElementChild.remove();
+    list.insertAdjacentHTML("beforeend", row("other"));
+  } });
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[2], rows[0]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.ok(job.error);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("A transient empty list must recover before the next menu opens", async () => {
+  const f = fixture({ onRemoved({ id, list }) {
+    if (id !== "a") return;
+    const rest = [...list.children];
+    list.replaceChildren();
+    setTimeout(() => list.append(...rest), 12);
+  } });
+  f.context.AIM_CONFIG.ms.panel = 3;
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[0], rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 2, job.error);
+  assert.deepEqual(f.log, ["menu:a","item:a","confirm:a","menu:c","item:c","confirm:c"]);
+});
+
+test("A loading panel with the last row missing cannot confirm deletion", async () => {
+  const f = fixture({ onRemoved({ list }) {
+    list.setAttribute("aria-busy", "true");
+  } });
+  await f.call("start", [(await f.call("scan")).rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.match(job.error, /Verify removal/);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("A panel redraw during verification restarts the settling interval without another click", async () => {
+  const f = fixture({ onRemoved({ list }) {
+    setTimeout(() => {
+      const next = list.parentElement.cloneNode(false);
+      list.parentElement.replaceWith(next);
+      setTimeout(() => next.append(list), 7);
+    }, 4);
+  } });
+  f.context.AIM_CONFIG.ms.settle = 16;
+  await f.call("start", [(await f.call("scan")).rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1, job.error);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("Stop before opening the menu if scrolling unloads other history rows", async () => {
+  const f = fixture();
+  f.list.lastElementChild.querySelector("a").scrollIntoView = () => f.list.firstElementChild.remove();
+  await f.call("start", [(await f.call("scan")).rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.ok(job.error);
+  assert.deepEqual(f.log, []);
+});
+
+test("Ignore a hidden loading indicator and keep appended chats out of the queue", async () => {
+  const f = fixture({ onRemoved({ id, list }) {
+    if (id === "a") list.insertAdjacentHTML("beforeend", row("new"));
+  } });
+  f.list.insertAdjacentHTML("beforeend", '<div role="progressbar" hidden></div>');
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[0], rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 2, job.error);
+  assert.deepEqual(Array.from((await f.call("scan")).rows, t => t.id), ["b", "new"]);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a", "menu:c", "item:c", "confirm:c"]);
 });

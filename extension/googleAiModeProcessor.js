@@ -108,8 +108,10 @@
     return only(all(root, c.thread).filter(el => threadId(el) === id));
   }
 
-  function snapshot(root = panel()) {
-    return [...scan(root).values()].map(({ id, title, pinned }) => ({ id, title, pinned }));
+  function snapshot(root = panel(), retained = []) {
+    const rows = scan(root);
+    for (const entry of retained) checkEntry(rows, entry);
+    return [...rows.values()].map(({ id, title, pinned }) => ({ id, title, pinned }));
   }
 
   function checkEntry(entries, { id, title, pinned }) {
@@ -268,7 +270,6 @@
 
   async function useChatMenu(thread, check, inspect, report, preview) {
     report("⋮ button");
-    thread.scrollIntoView({ block: "nearest", behavior: "instant" });
     const button = () => menuButton(thread);
     // Hover styles can hide an explicit menu trigger even when its row has focus.
     const canOpen = el => el && !el.closest(c.hidden) && !el.closest(c.disabled) &&
@@ -394,7 +395,7 @@
     return url.href;
   }
 
-  async function processThread(expected, preview, report, job = null) {
+  async function processThread(expected, preview, report, job = null, history = null) {
     const href = job ? job.href : location.href;
     const active = job?.activeId === expected.id;
     function context(verifying = false) {
@@ -406,22 +407,47 @@
 
     report("Find chat");
     let expanded = false;
-    const { root, thread } = await wait(() => {
+    const containsAll = (ids, entries) => entries.every(entry => ids.has(entry.id));
+    const locate = (required = null) => wait(() => {
       context();
       if (dialogs().length) fail("Close the Google dialog.");
       const root = findPanel();
       const thread = root && selectedThread(root, expected.id);
-      if (visible(thread)) return { root, thread };
+      if (visible(thread)) {
+        verify(thread);
+        if (required) {
+          const ids = new Set(all(root, c.thread).map(threadId));
+          if (!containsAll(ids, required)) return;
+        }
+        return { root, thread };
+      }
       if (!root && !expanded) expanded = expandHistory();
-    }, c.ms.panel, "The selected chat is unavailable. Expand the history panel and reopen the popup.");
+    }, c.ms.panel, required
+      ? "The history is incomplete after scrolling. Refresh the list and check your selection."
+      : "The selected chat is unavailable. Expand the history panel and reopen the popup.");
+
+    function verify(thread) {
+      const current = readThread(thread);
+      if (current?.id !== expected.id || current.title !== expected.title || current.pinned !== expected.pinned) fail(changed);
+    }
+
+    // Scrolling can replace the link or the entire sidebar. Rebind only before opening a menu.
+    const initial = await locate();
+    if (!preview && !history) history = snapshot(initial.root);
+    initial.thread.scrollIntoView({ block: "nearest", behavior: "instant" });
+    // Allow a scroll handler and its next-frame redraw to run. Frames can pause in hidden tabs.
+    if (!document.hidden && window.requestAnimationFrame) {
+      const redraw = new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+      await Promise.race([redraw, sleep(c.ms.scroll)]);
+    }
+    const { root, thread } = await locate(history);
 
     // A modal can hide the panel from assistive technology while the row stays on screen.
     function check(overlay = false) {
       context();
       if (!root.isConnected || !root.matches(c.panel) || selectedThread(root, expected.id) !== thread) fail(changed);
       if (overlay ? !rendered(thread) : !visible(thread) || findPanel() !== root) fail(changed);
-      const current = readThread(thread);
-      if (current?.id !== expected.id || current.title !== expected.title || current.pinned !== expected.pinned) fail(changed);
+      verify(thread);
     }
 
     check();
@@ -429,13 +455,24 @@
     const menuDialogs = await useChatMenu(thread, check, inspect, report, preview);
     if (preview) return;
 
-    // Removing the open chat can reset mtid and rebuild the history panel.
+    // A detached node alone cannot distinguish deletion from an unloaded page.
+    const retained = history.filter(entry => entry.id !== expected.id);
+    let sawRemoval = false;
     function removed() {
       context(true);
-      if (thread.isConnected || dialogs().length) return false;
+      if (dialogs().length) return false;
       const current = findPanel();
-      if (!current || (!active && current !== root)) return false;
-      return !all(current, c.thread).some(el => threadId(el) === expected.id);
+      if (!current || current.matches(c.pending) || all(current, c.pending).some(visible)) return false;
+      // Do not mistake the outer container of a hidden panel for a replacement.
+      if (current !== root && (root.isConnected || (!active && !retained.length))) return false;
+      const ids = new Set(all(current, c.thread).map(threadId));
+      if (thread.isConnected || ids.has(expected.id)) {
+        if (sawRemoval) fail("The chat reappeared. Check your history.");
+        return false;
+      }
+      if (!containsAll(ids, retained)) return false;
+      sawRemoval = true;
+      return true;
     }
 
     let sawDialog = false;
@@ -457,15 +494,17 @@
       press(confirm);
     }
     report("Verify removal");
-    await wait(removed, c.ms.removal,
-      "Could not verify chat removal. Check your history before trying again.");
-    // Google can restore the row if the deletion fails.
-    const deadline = Date.now() + c.ms.settle;
-    do {
-      await sleep(Math.min(c.ms.poll, Math.max(0, deadline - Date.now())));
-      if (!removed()) fail("The chat reappeared or the list changed. Check your history.");
-    } while (Date.now() < deadline);
-    return snapshot();
+    // A redraw can interrupt the settling interval. Wait for a complete list again,
+    // but never repeat a command or accept a restored target.
+    let stableSince;
+    return wait(() => {
+      if (!removed()) {
+        stableSince = undefined;
+        return false;
+      }
+      stableSince ??= Date.now();
+      if (Date.now() - stableSince >= c.ms.settle) return snapshot(panel(), retained);
+    }, c.ms.removal + c.ms.settle, "Could not verify chat removal. Check your history before trying again.");
   }
 
   async function more() {
@@ -627,7 +666,7 @@
     if (files.length) await AIM_EXPORT.download(files, job.total > 1);
   }
 
-  async function executeBatch(job, items) {
+  async function executeBatch(job, items, history) {
     const completed = new Set();
     try {
       if (job.kind === "load") return await loadHistory(job);
@@ -637,18 +676,14 @@
         if (job.stopping) break;
         if (job.invalidated || job.href !== location.href) fail(changed);
         last = { preview: false, steps: [], state: "running" };
-        const remaining = thread.id === job.activeId ? scan(panel()) : null;
-        remaining?.delete(thread.id);
-        const rows = await processThread(thread, false, record, job);
+        const rows = await processThread(thread, false, record, job, history);
         const returned = rows.filter(t => completed.has(t.id));
         if (returned.length) {
           job.done -= returned.length;
           fail("The chat reappeared. Check your history.");
         }
-        if (remaining) {
-          if (remaining.size !== rows.length) fail(changed);
-          for (const entry of rows) checkEntry(remaining, entry);
-        }
+        if (thread.id === job.activeId && rows.length !== history.length - 1) fail(changed);
+        history = rows;
         completed.add(thread.id);
         job.done++;
         last.state = "done";
@@ -665,10 +700,10 @@
     }
   }
 
-  function selection(threads, kind) {
+  function selection(threads, history) {
     if (!Array.isArray(threads) || !threads.length) fail("Select at least one chat.");
     // Export checks each row when it opens, so one missing chat does not cancel the rest.
-    const available = kind === "delete" && scan(panel());
+    const available = history && new Map(history.map(entry => [entry.id, entry]));
     const seen = new Set();
     return threads.map(({ id, title, pinned }) => {
       if (!id || seen.has(id)) fail(changed);
@@ -681,7 +716,8 @@
   function startBatch(message) {
     if (!isAimURL(location.href) || document.hidden) fail("Switch to the Google AI Mode tab.");
     const kind = message.op === "start" ? "delete" : message.op;
-    const items = kind === "load" ? [] : selection(message.threads, kind);
+    const history = kind === "delete" ? snapshot() : null;
+    const items = kind === "load" ? [] : selection(message.threads, history);
     const activeId = kind === "delete" ? activeChatId() : null;
     if (kind === "delete" && message.activeId !== undefined && message.activeId !== activeId) fail(changed);
     if (activeId) items.sort((a, b) => (a.id === activeId) - (b.id === activeId));
@@ -692,7 +728,7 @@
     };
     if (kind === "export") batch.skipped = [];
     busy = true;
-    void executeBatch(batch, items);
+    void executeBatch(batch, items, history);
     return { batch: progress(), report: last };
   }
 

@@ -159,6 +159,7 @@ function resultText(job) {
       (job.limited ? ". Click Load all again to continue." : ".");
   }
   if (!job.done && job.error) return job.error;
+  if (job.error) return "Removed " + job.done + " of " + job.total + ". " + job.error;
   return "Removed " + job.done + (job.done === 1 ? " chat" : " chats");
 }
 
