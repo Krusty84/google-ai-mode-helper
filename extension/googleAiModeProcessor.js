@@ -1083,7 +1083,9 @@
         last = { preview: false, steps: [], state: "running" };
         const rows = await processThread(thread, false, record, job, history);
         if (job.completed.size && reconcile(job, rows.map(row => row.id))) fail(restored);
-        if (thread.id === job.activeId && rows.length !== history.length - 1) fail(changed);
+        // deleteSnapshot verified every retained ID and pin. Allow lazy-loaded rows
+        // unless the open chat was the only row and no old ID remains to verify the list.
+        if (thread.id === job.activeId && history.length === 1 && rows.length) fail(changed);
         history = rows;
         job.completed.add(thread.id);
         job.done++;

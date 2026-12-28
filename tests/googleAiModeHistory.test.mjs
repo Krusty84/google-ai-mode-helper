@@ -2188,6 +2188,49 @@ test("A change of mtid during a background deletion still stops the batch", asyn
   assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
+test("Opening the active chat menu loads more rows without invalidating removal", async () => {
+  const f = fixture({ onOpen() {
+    for (let i = 80; i < 98; i++) f.list.insertAdjacentHTML("beforeend", row("extra" + i));
+  } });
+  for (let i = 3; i < 80; i++) f.list.insertAdjacentHTML("beforeend", row("extra" + i));
+  f.location.href = url + "&mtid=b";
+  const { rows } = await f.call("scan");
+  assert.equal(rows.length, 80);
+  await f.call("start", [rows[1]]);
+  const job = await waitForJob(f);
+  assert.equal(job.error, "");
+  assert.equal(job.done, 1);
+  assert.equal((await f.call("scan")).rows.length, 97);
+  assert.deepEqual(f.log, ["menu:b", "item:b", "confirm:b"]);
+});
+
+test("New rows cannot mask a missing retained chat during active chat removal", async () => {
+  const f = fixture({ onRemoved({ list }) {
+    list.firstElementChild.remove();
+    list.insertAdjacentHTML("beforeend", row("x") + row("y"));
+  } });
+  f.location.href = url + "&mtid=b";
+  await f.call("start", [(await f.call("scan")).rows[1]]);
+  const job = await waitForJob(f);
+  assert.ok(job.error);
+  assert.equal(job.done, 0);
+  assert.deepEqual(f.log, ["menu:b", "item:b", "confirm:b"]);
+});
+
+test("Replacing the only open chat with unrelated rows does not confirm removal", async () => {
+  const f = fixture({ onRemoved({ list }) {
+    list.insertAdjacentHTML("beforeend", row("x"));
+  } });
+  f.list.firstElementChild.remove();
+  f.list.lastElementChild.remove();
+  f.location.href = url + "&mtid=b";
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.match(job.error, /history changed/);
+  assert.equal(job.done, 0);
+  assert.deepEqual(f.log, ["menu:b", "item:b", "confirm:b"]);
+});
+
 test("A previous deletion is no longer counted if its row returns after the open chat", async () => {
   const f = fixture({ onRemoved({ id, list, location }) {
     if (id !== "b") return;
