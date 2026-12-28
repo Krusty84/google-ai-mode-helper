@@ -92,17 +92,24 @@ If the extension cannot identify the questions and answers, it skips that chat, 
 2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
 Each time you open the popup, the extension checks the page and the history panel.
-It opens the first chat menu. If the button has no `aria-controls`, its ID or its container ID must match `actions-button-<thread ID>`.
-In this case, only one new menu can appear. The command's `aria-label` must include the full title of the selected chat.
-It checks the command marker and the text for deletion of one chat. It closes the menu without selecting a command.
+It opens the first chat menu and checks it without selecting a command.
+For each deletion the extension finds a unique `data-thread-id` and the matching `actions-button-<thread ID>`.
+It checks the pin state, menu owner and unique `data-id="deleteButton"` again before clicking.
+The visible command and confirmation must each refer to deletion of one chat.
+A missing, changed or duplicated title does not affect deletion. The list, search and Markdown export still use titles.
+
+Google can move a menu outside the history panel. The extension follows an explicit ID reference or the same menu
+node moved from the selected row. For an unlinked popup it can also verify that only the selected chat's
+menu button or its container entered the expanded state and only one new menu appeared.
+If ownership is uncertain, it stops before sending the command.
 If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
 If the extension cannot identify a page element, it asks you to check for updates. For details, open the developer console for the Google tab.
 Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit chat titles, IDs, messages, and URLs.
 If a chat menu stays open, tap outside the menu or press **Esc** on the Google tab. Open the history panel and reopen the popup.
 After you confirm deletion, the extension checks the command again for each selected chat.
+When scrolling moves a chat out of view, it can position the row again before opening its menu.
+It waits for the menu to settle. It never repeats a delete or confirmation click.
 If the command fails this check, the queue stops. The extension closes the menu only if it can still verify the menu and its owner.
-For a rejected label, `title present` means the label contains the title but fails the full command check.
-`title absent` means the label does not contain the full title after Unicode and whitespace normalization.
 
 **Select all** selects only unpinned chats that match the filter. Select pinned chats individually.
 Clear the **Select all** checkbox to remove all selections, including pinned and hidden chats. The filter stays in the field.
@@ -114,11 +121,18 @@ If Google replaces rows while you load more chats, check the list again.
 
 ### Record a deletion problem
 
-1. Open the extension and turn on **Debug log** before selecting chats. Use disposable chats for tests.
-2. Follow the normal steps. A deletion is permanent even when logging is on.
-3. If the operation fails or stalls, keep the same Google tab open. Click **Save JSON** in the extension.
-   You can reopen the popup. Do not refresh the Google page before saving.
-4. Review the file before sharing it. **Clear** erases the in-memory log and turns off recording.
+1. Turn on **Debug log** and select one chat. Click **Test menu for one chat (no deletion)**.
+   This opens the chat menu, checks the command and tries to close the menu. It sends no delete command.
+   Normal deletion is still permanent when logging is on.
+2. Keep the Google tab open. Click **View log**. You can reopen the extension. Reloading the Google tab clears the log.
+3. Review the report. Click **Copy JSON**. If the browser denies clipboard access, copy the selected text manually.
+   **Save JSON** provides a separate download. If you cannot share the file, the short error code above the text can help.
+4. Click **Clear** to erase the log in this tab and turn off recording.
+
+The log records how the extension verified the menu owner. `owner-unverified` means it could not connect
+the menu to the selected chat. `owner-changed` means the connection changed during the check.
+Title and `aria-label` comparisons are diagnostic only. For example, `row-prefix` means the row has only
+the beginning of the menu title. This does not stop the queue.
 
 The log keeps the last 256 events. It freezes on the first failure (**Captured**).
 To record another attempt, clear the log and enable recording again. Uncheck **Debug log** to pause without clearing.
@@ -147,17 +161,17 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 | --- | --- |
 | `origins`, `paths`, `startPaths`, `mode` | Check the URL and the mode parameter. The extension can read history on a start page. Chat links must use a search path. |
 | `panel`, `panelId`, `expand`, `sidebar`, `openSidebar`, `openRail` | Find the history panel. At startup, the extension can click a known sidebar button before Google creates the panel. |
-| `thread`, `title`, `fullTitleAttributes`, `attributes.id`, `row` | Find each chat by its unique `data-thread-id` in the panel. A list item is optional. If a title ends with an ellipsis, use a unique matching full title from the heading or thread attributes. |
+| `thread`, `title`, `fullTitleAttributes`, `attributes.id`, `row` | Find each chat by its unique `data-thread-id` in the panel. A list item is optional. Titles are optional for deletion. |
 | `activeThread`, `session`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
 | `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |
 | `pin`, `pinExclude` | Check the pin indicator and exclude icons inside buttons. |
-| `trigger`, `actionPrefix`, `control` | Find one menu button for the selected chat. Check the chat ID in the action control ID if present. |
-| `menu`, `menuItem`, `attributes.controls` | If the button has `aria-controls`, it must point to a unique menu ID. A broken or changed link stops deletion. |
-| `popupMenu`, `popupItem` | Without a link, require one new visible `role="menu"` and one marked `role="menuitem"` with the full chat title in its accessible name. |
+| `trigger`, `actionPrefix`, `control` | Find one menu button for the selected chat. Require one exact action control ID for that chat. |
+| `menu`, `menuItem`, `attributes.controls` | An explicit `aria-controls` or `aria-owns` reference must identify a unique menu. A broken or changed link stops deletion. |
+| `popupMenu`, `popupItem` | Without a link, require one new visible `role="menu"` and one marked `role="menuitem"` and verify the menu owner independently. |
 | `decorative`, `icon`, `iconWords` | Exclude icon text from the command label. |
 | `dialog`, `confirm` | Find the Google confirmation dialog and its button. |
-| `attributes.label`, `deleteLabels`, `more`, `moreLabels` | Check exact labels for deleting one chat and loading more chats. |
-| `titleLabels`, `blockedLabels` | Match the full title in the accessible name. Block commands that clear all chats. |
+| `attributes.label`, `deleteLabels`, `more`, `moreLabels` | Use visible text for single-chat commands. History loading also accepts accessible labels. |
+| `titleLabels`, `blockedLabels` | Compare titles only in debug logs. Reject visible bulk commands. |
 | `deleteMarker` | Require `data-id="deleteButton"` on the command or its wrapper. Check the menu, marker, and command text again before the click. |
 | `hidden`, `disabled` | Check which controls are hidden or unavailable. |
 | `ms`, `loading` | Check delays in milliseconds and limits on loading attempts. |

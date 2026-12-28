@@ -27,4 +27,6 @@ Google processes these requests. Deletion starts only after you confirm it and c
 The report includes the extension version and browser family and major version. It omits chat titles, messages, identifiers,
 URLs, raw labels and page HTML. The extension keeps up to 256 events in memory in the Google tab.
 Closing the popup does not clear the log. Reload or close the Google tab, or use **Clear**, to discard it.
-**Save JSON** downloads a local copy. The extension does not send this file anywhere. Clearing the log leaves downloaded copies on disk.
+**View log** shows a snapshot. It can include the source of the title and whether the two titles match.
+**Copy JSON** writes the report to your clipboard. **Save JSON** downloads a local copy.
+The extension does not send the report anywhere. Clearing the log leaves clipboard contents and downloaded copies intact.

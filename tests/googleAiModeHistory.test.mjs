@@ -51,7 +51,7 @@ function fixture(opts = {}) {
   vm.runInContext(config, context);
   vm.runInContext(file("googleAiModeDebug.js"), context);
   vm.runInContext(commands, context);
-  Object.assign(context.AIM_CONFIG.ms, { poll: 1, panel: 55, sidebar: 100, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
+  Object.assign(context.AIM_CONFIG.ms, { poll: 1, scroll: 1, panel: 55, sidebar: 100, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
   vm.runInContext(driver, context);
   vm.runInContext(driver, context);
   const call = (op, thread, opening) => handle({ channel: "google-ai-mode-helper-v1", op, opening,
@@ -60,7 +60,10 @@ function fixture(opts = {}) {
   function bind(node) {
     const id = node.querySelector("a").getAttribute("data-thread-id");
     const trigger = node.querySelector("button");
-    if (opts.unlinked) trigger.removeAttribute("aria-controls");
+    if (opts.unlinked) {
+      trigger.removeAttribute("aria-controls");
+      if (!opts.noOwner) trigger.setAttribute("aria-expanded", "false");
+    }
     trigger.addEventListener("focus", () => { trigger.focused = true; });
     let openMenu;
     trigger.onclick = () => {
@@ -68,10 +71,12 @@ function fixture(opts = {}) {
         log.push("close:" + id);
         if (opts.stuckMenu) return;
         openMenu.remove();
+        if (opts.unlinked && !opts.noOwner) trigger.setAttribute("aria-expanded", "false");
         if (opts.maskMenu) list.parentElement.parentElement.removeAttribute("aria-hidden");
         return;
       }
       log.push("menu:" + id);
+      if (opts.unlinked && !opts.noOwner) trigger.setAttribute("aria-expanded", "true");
       if (opts.focusRequired && !trigger.focused) return;
       const menu = document.createElement("div");
       menu.setAttribute("role", "menu");
@@ -281,7 +286,7 @@ test("идентификаторы, одинаковые названия, за�
 });
 
 test("Google moves the menu out of the action button container after opening it", async () => {
-  const f = fixture({ unlinked: true, onOpen({ node, menu, document }) {
+  const f = fixture({ unlinked: true, noOwner: true, onOpen({ node, menu, document }) {
     fiveActions({ node, menu }, { label: 'Удалить цепочку "Одинаковое название"' });
     menu.firstElementChild.insertAdjacentHTML("afterend", '<button aria-haspopup="menu">More</button>');
     node.querySelector('[id^="actions-button-"]').append(menu);
@@ -312,9 +317,6 @@ for (const [name, change, closeMenu = false] of [
   ["a list instead of a menu", ({menu}) => menu.setAttribute("role", "list")],
   ["no menu item role", ({menu}) => menu.lastElementChild.removeAttribute("role"), true],
   ["no delete marker", ({menu}) => menu.lastElementChild.removeAttribute("data-id"), true],
-  ["no title in the command", ({menu}) => menu.lastElementChild.removeAttribute("aria-label"), true],
-  ["a generic command label", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить"), true],
-  ["a different title", ({menu}) => menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат"), true],
   ["a second menu", ({menu}) => menu.insertAdjacentHTML("afterend", '<div role="menu"></div>')],
   ["a second trigger outside the menu", ({node}) => {
     const trigger = node.querySelector("button");
@@ -408,10 +410,10 @@ test("отсутствующий ID пропускается, повторяющ
   assert.ok((await f.call("scan")).error);
 });
 
-test("новое название, статус закрепления или ID отменяют выбор", async () => {
+test("Изменение статуса закрепления или ID отменяет выбор", async () => {
   const f = fixture();
   const t = (await f.call("scan")).rows[0];
-  for (const patch of [{ id: "a1" }, { title: "Новый" }, { pinned: true }]) {
+  for (const patch of [{ id: "a1" }, { pinned: true }]) {
     assert.ok((await f.call("delete", { ...t, ...patch })).error);
   }
   assert.deepEqual(f.log, []);
@@ -516,6 +518,7 @@ async function popup(opts = {}, f = fixture(opts)) {
   const { document, Event } = parseHTML(file("main.html"));
   const copy = opts.json ? value => JSON.parse(JSON.stringify(value)) : structuredClone;
   const browser = {
+    runtime: { getManifest: () => ({ version: "1.0.0" }) },
     tabs: {
       query: async () => [{ id: 12, url: f.location.href }],
       sendMessage: async (id, msg, options) => {
@@ -537,7 +540,7 @@ async function popup(opts = {}, f = fixture(opts)) {
   };
   const storage = opts.storage || new Map();
   const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
-  const ctx = vm.createContext({ document, browser, URL, setTimeout, localStorage });
+  const ctx = vm.createContext({ document, browser, URL, setTimeout, localStorage, navigator: opts.navigator });
   vm.runInContext(config, ctx);
   ctx.AIM_CONFIG.ms.progress = 2;
   const opened = vm.runInContext(file("main.js"), ctx);
@@ -1586,10 +1589,10 @@ test("замена селекторов панели, строк, меню и а
     const a = node.querySelector("a");
     a.setAttribute("data-chat", a.getAttribute("data-thread-id"));
     a.removeAttribute("data-thread-id");
-    node.querySelector("div").removeAttribute("id");
+    node.querySelector("div").id = "test-actions-" + a.getAttribute("data-chat");
   }
   Object.assign(f.context.AIM_CONFIG, {
-    panel: "aside", row: "[data-new] > .thread", thread: "[data-chat]", trigger: "div button"
+    panel: "aside", row: "[data-new] > .thread", thread: "[data-chat]", actionPrefix: "test-actions-"
   });
   f.context.AIM_CONFIG.attributes.id = "data-chat";
   const { rows } = await f.call("scan");
@@ -1711,7 +1714,7 @@ test("A menu button that appears on focus needs no simulated pointer events", as
   const row = f.list.firstElementChild;
   const trigger = row.querySelector("button");
   trigger.remove();
-  row.querySelector("a").addEventListener("focus", () => row.append(trigger));
+  row.querySelector("a").addEventListener("focus", () => row.querySelector("div").append(trigger));
   trigger.setAttribute("aria-haspopup", "menu");
   for (const type of ["pointerdown", "mousedown", "mouseover", "mousemove"]) {
     f.document.addEventListener(type, () => f.log.push(type));
@@ -1782,10 +1785,10 @@ test("A new duplicate ID blocks deletion while the menu is open", async () => {
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
-test("Changing the selected chat during focus cancels the menu click", async () => {
+test("Changing the selected ID during focus cancels the menu click", async () => {
   const f = fixture();
   const row = f.list.firstElementChild;
-  row.querySelector("button").addEventListener("focus", () => row.querySelector("a").textContent = "Changed");
+  row.querySelector("button").addEventListener("focus", () => row.querySelector("a").setAttribute("data-thread-id", "changed"));
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
   assert.deepEqual(f.log, []);
 });
@@ -1873,10 +1876,10 @@ test("вынесенный пункт «Удалить все» и ранее в
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
-test("вынесенный пункт с неоднозначной подписью не нажат", async () => {
+test("Вынесенная кнопка с опасным видимым текстом заблокирована", async () => {
   const f = fixture({onOpen: info => {
     detachedMenu(info);
-    info.menu.querySelector("[data-id] button").setAttribute("aria-label", "Удалить всю историю");
+    info.menu.querySelector("[data-id] button").textContent = "Удалить всю историю";
   }});
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
@@ -1895,7 +1898,8 @@ test("отчёт об ошибке сохраняется в текущей вк
 test("подпись обёртки не заменяет проверку вложенной кнопки", async () => {
   const f = fixture({onOpen: info => {
     detachedMenu(info);
-    info.menu.querySelector("[data-id] button").setAttribute("aria-label", "Удалить все");
+    info.menu.querySelector("[data-id]").setAttribute("aria-label", "Удалить");
+    info.menu.querySelector("[data-id] button").textContent = "Удалить все";
   }});
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
@@ -1949,11 +1953,11 @@ test("проверка пяти команд с заголовком не наж
 for (const [text, label] of [
   ["Удалить", "Удалить Одинаковое название 2"],
   ["削除", "「Одинаковое название 2」を削除"]
-]) test(`Reject a partial title in the accessible name: ${text}`, async () => {
+]) test(`Ignore a partial title in the accessible name: ${text}`, async () => {
   const f = fixture({onOpen: info => fiveActions(info, {text, label})});
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.ok(result.error);
-  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
 test("подзаголовок не входит в имя команды, кавычки и спецсимволы в заголовке сохранены", async () => {
@@ -1978,8 +1982,8 @@ for (const [text, title, label] of [
   ["Löschen", "Alles", "Alles löschen"],
   ["削除", "すべて", "すべてを削除"],
   ["मिटाएं", "सभी", "सभी को मिटाएं"]
-]) test(`Block bulk deletion even if the chat title matches: ${label}`, async () => {
-  const f = fixture({onOpen: info => fiveActions(info, {text, title, label})});
+]) test(`Block visible bulk deletion even when the accessible name is singular: ${label}`, async () => {
+  const f = fixture({onOpen: info => fiveActions(info, {text: label, title, label: text})});
   f.list.querySelector("a").textContent = title;
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.equal(result.error, pageChanged);
@@ -1988,24 +1992,24 @@ for (const [text, title, label] of [
 });
 
 test("диагностика пяти команд не содержит названий, URL и содержимого атрибутов", async () => {
-  const f = fixture({onOpen: info => fiveActions(info, {label:"Удалить секрет https://example.com/123"})});
+  const f = fixture({onOpen: info => fiveActions(info, {label:"Удалить секрет https://example.com/123", text: "Delete all"})});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.error, pageChanged);
   assert.match(f.warnings[0], /New items — 5/);
-  assert.match(f.warnings[0], /deleteButton.*text ✓.*aria ≠/);
+  assert.match(f.warnings[0], /deleteButton.*blocked/);
   assert.doesNotMatch(JSON.stringify([result, f.warnings]), /секрет|example.com|Одинаковое название|thread-id/);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
-test("при смене aria-label между проверкой и нажатием удаление отменяется", async () => {
+test("Изменение aria-label между проверкой и нажатием не влияет на команду", async () => {
   const f = fixture({onOpen(info) {
     fiveActions(info);
     setTimeout(() => info.menu.lastElementChild.firstElementChild.setAttribute("aria-label","Удалить Другой чат"), 3);
   }});
   f.context.AIM_CONFIG.ms.menuReady = 12;
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
-  assert.ok(result.error);
-  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
 for (const [name, change, closeMenu = false] of [
@@ -2149,7 +2153,7 @@ test("Navigation after deleting the open chat leaves only its result unconfirmed
 for (const [name, change] of [
   ["another search", ({ location }) => { location.href = url.replace("radio", "tv"); }],
   ["a missing unselected chat", ({ list }) => list.firstElementChild.remove()],
-  ["a renamed chat", ({ list }) => { list.querySelector("a").textContent = "Changed"; }],
+  ["a changed retained ID", ({ list }) => { list.querySelector("a").setAttribute("data-thread-id", "changed"); }],
   ["a restored chat", ({ list }) => list.insertAdjacentHTML("beforeend", row("b", true))]
 ]) test("Do not confirm removal of the open chat with " + name, async () => {
   const f = fixture({ onRemoved(info) {
@@ -2238,11 +2242,11 @@ test("повторное открытие во время диалога вос�
   assert.deepEqual(f.log, ["menu:a","item:a","confirm:a", "menu:b", "close:b"]);
 });
 
-test("очередь принимает только уникальные ID и неизменённые записи", async () => {
+test("Очередь проверяет уникальность ID, их наличие и закрепление", async () => {
   const f = fixture();
   const { rows } = await f.call("scan");
   for (const bad of [[], [rows[1], rows[1]], [rows[0], {...rows[1], pinned: false}],
-    [rows[0], {...rows[2], title: "Новый"}]]) {
+    [rows[0], {...rows[2], id: "not-in-list"}]]) {
     assert.ok((await f.call("start", bad)).error);
   }
   f.document.hidden = true;
@@ -2339,14 +2343,14 @@ test("замедление таймера сверх лимита во врем�
 test("A rejected five-item menu releases the panel before the popup scans again", async () => {
   const f = await popup({ unlinked: true, maskMenu: true, onOpen(info) {
     if (info.node.querySelector('[data-thread-id="c"]')) {
-      fiveActions(info, { label: 'Удалить цепочку "Другой чат"' });
+      fiveActions(info, { text: "Delete all", label: 'Удалить цепочку "Другой чат"' });
     }
   } });
   f.selectAll();
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.equal((await f.call("report")).batch.done, 1);
-  assert.match(f.warnings[0], /New items — 5.*deleteButton, text ✓, aria ≠, title absent/);
+  assert.match(f.warnings[0], /New items — 5.*deleteButton, blocked/);
   assert.equal(f.warnings.length, 1, f.warnings.join("\n"));
   assert.equal(f.boxes().length, 2);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:c", "close:c"]);
@@ -2369,7 +2373,7 @@ for (const [title, label] of [
   assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
-test("Use the full tooltip for an abbreviated heading and recheck it before deletion", async () => {
+test("A tooltip is for display and can change after selection", async () => {
   const f = fixture({ unlinked: true, onOpen({menu}) {
     menu.lastElementChild.setAttribute("aria-label", "Удалить цепочку «Старый чат про антенну»");
   } });
@@ -2379,11 +2383,11 @@ test("Use the full tooltip for an abbreviated heading and recheck it before dele
   assert.equal(picked.title, "Старый чат про антенну");
   assert.equal((await f.call("preview", picked)).menuReady, true);
   a.firstElementChild.setAttribute("title", "Старый чат про приёмник");
-  assert.ok((await f.call("delete", picked)).error);
-  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal((await f.call("delete", picked)).error, undefined);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a"]);
 });
 
-test("A common prefix cannot authorize a different title, even with conflicting tooltips", async () => {
+test("Conflicting tooltips cannot veto an independently identified chat", async () => {
   const f = fixture({ unlinked: true, maskMenu: true, onOpen({menu}) {
     menu.lastElementChild.setAttribute("aria-label", "Удалить цепочку: «Старый чат про приёмник»");
   } });
@@ -2392,23 +2396,23 @@ test("A common prefix cannot authorize a different title, even with conflicting 
   a.setAttribute("title", "Старый чат про приёмник");
   const [picked] = (await f.call("scan")).rows;
   assert.equal(picked.title, "Старый чат…");
-  assert.ok((await f.call("delete", picked)).error);
-  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  assert.equal((await f.call("delete", picked)).error, undefined);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
 test("An unknown action containing the title cannot authorize deletion", async () => {
   const f = fixture({ unlinked: true, onOpen(info) {
-    fiveActions(info, { label: 'Удалить все чаты: «Одинаковое название»' });
+    fiveActions(info, { text: 'Удалить все чаты: «Одинаковое название»', label: 'Удалить' });
   } });
   assert.equal((await f.call("delete", (await f.call("scan")).rows[0])).error, pageChanged);
-  assert.match(f.warnings[0], /aria ≠, title present/);
+  assert.match(f.warnings[0], /Could not identify the delete command/);
   assert.doesNotMatch(f.warnings[0], /Одинаковое/);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
 
 test("A failed batch waits for delayed panel visibility after Escape", async () => {
   const f = fixture({ maskMenu: true, stuckMenu: true, unlinked: true, onOpen({menu, node}) {
-    menu.lastElementChild.setAttribute("aria-label", "Удалить другой чат");
+    menu.lastElementChild.removeAttribute("data-id");
     menu.addEventListener("keydown", event => {
       if (event.key !== "Escape") return;
       menu.remove();
@@ -2426,7 +2430,7 @@ test("A failed batch waits for delayed panel visibility after Escape", async () 
 
 test("A new dialog during command detection prevents any cleanup click", async () => {
   const f = fixture({ unlinked: true, onOpen({document, menu}) {
-    menu.lastElementChild.setAttribute("aria-label", "Другой чат");
+    menu.lastElementChild.removeAttribute("data-id");
     setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<div role="dialog"><button>Delete</button></div>'), 4);
   } });
   assert.ok((await f.call("delete", (await f.call("scan")).rows[0])).error);
@@ -2447,9 +2451,9 @@ test("Reacquire the oldest row by ID when scrolling replaces the link", async ()
   assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
 });
 
-test("Recheck title and pin after scrolling, even if the ID is unchanged", async () => {
+test("Recheck ID and pin after scrolling", async () => {
   for (const change of [
-    link => { link.textContent = "Different"; },
+    link => { link.setAttribute("data-thread-id", "different"); },
     link => link.parentElement.setAttribute("data-pinned", "true")
   ]) {
     const f = fixture();
@@ -2559,4 +2563,424 @@ test("Ignore a hidden loading indicator and keep appended chats out of the queue
   assert.equal(job.done, 2, job.error);
   assert.deepEqual(Array.from((await f.call("scan")).rows, t => t.id), ["b", "new"]);
   assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a", "menu:c", "item:c", "confirm:c"]);
+});
+
+test("Wait for a delayed redraw after a long scroll before opening the menu", async () => {
+  let redrawn = false;
+  const f = fixture({ onOpen() { assert.ok(redrawn); } });
+  f.context.AIM_CONFIG.ms.scroll = 14;
+  f.context.AIM_CONFIG.ms.panel = 150;
+  const link = f.list.lastElementChild.querySelector("a");
+  link.getBoundingClientRect = () => ({ top: 8000 });
+  link.scrollIntoView = () => {
+    link.getBoundingClientRect = () => ({ top: 120 });
+    setTimeout(() => {
+      link.replaceWith(link.cloneNode(true));
+      redrawn = true;
+    }, 6);
+  };
+  await f.call("start", [(await f.call("scan")).rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1, job.error);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+for (const part of ["link", "trigger", "command"]) {
+  test("Revalidate the same action container after Google replaces the " + part, async () => {
+    const f = fixture({ maskMenu: true, unlinked: true, onOpen({ node, menu }) {
+      const old = part === "command" ? menu.lastElementChild : node.querySelector(part === "link" ? "a" : "button");
+      setTimeout(() => {
+        const next = old.cloneNode(true);
+        if (part === "command") next.onclick = old.onclick;
+        if (part === "trigger") next.onclick = () => f.log.push("wrong");
+        old.replaceWith(next);
+      }, 3);
+    } });
+    f.context.AIM_CONFIG.ms.menuReady = 12;
+    f.context.AIM_CONFIG.ms.menu = 150;
+    const { rows } = await f.call("scan");
+    await f.call("start", [rows[0], rows[2]]);
+    const job = await waitForJob(f);
+    assert.equal(job.done, 2, job.error);
+    assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a", "menu:c", "item:c", "confirm:c"]);
+  });
+}
+
+test("An inert background is allowed only outside the detached menu", async () => {
+  const f = fixture({ maskMenu: true, unlinked: true, onOpen({node}) {
+    node.closest("aside").setAttribute("inert", "");
+  }, onDialog({node}) {
+    node.closest("aside").removeAttribute("inert");
+  } });
+  const result = await f.call("delete", (await f.call("scan")).rows[2]);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("A finite menu animation can outlast the first command check", async () => {
+  const f = fixture({ onOpen({menu}) {
+    let moving = true;
+    menu.getAnimations = () => moving ? [{playState: "running", effect: {
+      getComputedTiming: () => ({endTime: 18})
+    }}] : [];
+    queueMicrotask(() => {
+      const button = menu.lastElementChild;
+      const click = button.onclick;
+      button.onclick = () => moving ? f.log.push("early") : click();
+    });
+    setTimeout(() => { moving = false; }, 18);
+  } });
+  f.context.AIM_CONFIG.ms.menu = 150;
+  const result = await f.call("delete", (await f.call("scan")).rows[2]);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+for (const [part, change] of [
+  ["whole row", ({node}) => node.replaceWith(node.cloneNode(true))],
+  ["action container", ({node}) => {
+    const host = node.querySelector("div");
+    host.replaceWith(host.cloneNode(true));
+  }],
+  ["menu", ({menu}) => menu.replaceWith(menu.cloneNode(true))],
+  ["target ID", ({node}) => node.querySelector("a").setAttribute("data-thread-id", "changed")],
+  ["row availability", ({node}) => node.setAttribute("inert", "")],
+  ["trigger link", ({node}) => {
+    const button = node.querySelector("button");
+    const replacement = button.cloneNode(true);
+    replacement.setAttribute("aria-controls", "unrelated");
+    button.replaceWith(replacement);
+  }],
+  ["command owner", ({menu}) => {
+    const replacement = menu.lastElementChild.cloneNode(true);
+    replacement.setAttribute("data-thread-id", "other");
+    menu.lastElementChild.replaceWith(replacement);
+  }]
+]) test("Stop before sending the command after a change of " + part, async () => {
+  const f = fixture({ unlinked: true, maskMenu: true, onOpen(info) {
+    setTimeout(() => change(info), 3);
+  } });
+  f.context.AIM_CONFIG.ms.menuReady = 12;
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.ok(job.error);
+  assert.match(f.warnings[0], /Chat menu/);
+  assert.doesNotMatch(f.warnings.join(" "), /Одинаковое|Другой чат|actions-button|google.com/);
+  assert.deepEqual(f.log.filter(entry => !entry.startsWith("close:")), ["menu:a"]);
+});
+
+test("Show the first failure if a menu remains open after a single ignored command", async () => {
+  const opts = { maskMenu: true };
+  const f = await popup(opts);
+  opts.onOpen = ({menu}) => queueMicrotask(() => {
+    menu.lastElementChild.onclick = () => f.log.push("ignored");
+  });
+  f.selectAll();
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.match(f.get("status").textContent, /Delete command.*stayed open/);
+  assert.match(f.warnings[0], /Delete command.*stayed open/);
+  assert.equal((await f.call("report")).batch.done, 0);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "ignored"]);
+});
+
+function fourActions(menu, title) {
+  menu.innerHTML = "";
+  for (const [marker, text, label] of [
+    ["pinButton", "Закрепить", "Закрепить цепочку"],
+    ["shareButton", "Поделиться", "Поделиться объектом"],
+    ["sendFeedbackButton", "Отправить отзыв", "Оставить отзыв об эксперименте"],
+    ["deleteButton", "Удалить", "Удалить цепочку"]
+  ]) {
+    const wrap = menu.ownerDocument.createElement("div");
+    wrap.setAttribute("role", "none");
+    wrap.setAttribute("data-id", marker);
+    wrap.innerHTML = '<button role="menuitem"><svg aria-hidden="true"></svg><span></span></button>';
+    wrap.firstChild.setAttribute("aria-label", label + ' "' + title + '"');
+    wrap.querySelector("span").textContent = text;
+    menu.append(wrap);
+  }
+}
+
+for (const markup of [
+  '<div>Old query<br>second line</div><div>Yesterday</div>',
+  '<div><div>Old query</div><div>second line</div></div><div>Yesterday</div>',
+  '<span data-thread-title="Old query second line">Old query</span>',
+  '<span title="Old query second line">Old query</span>'
+]) test("Keep display titles when identifying a four-item menu by ID " + markup, async () => {
+  const f = fixture({ unlinked: true, maskMenu: true, onOpen({menu}) {
+    fourActions(menu, "Old query second line");
+  } });
+  f.list.lastElementChild.querySelector("a").innerHTML = markup;
+  const row = (await f.call("scan")).rows[2];
+  assert.equal(row.title.replace(/\s+/g, " "), "Old query second line");
+  assert.equal((await f.call("delete", row)).error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+test("A row prefix is diagnostic only in a four-item portal menu", async () => {
+  const f = fixture({ unlinked: true, maskMenu: true, onOpen({menu, node}) {
+    if (node === f.list.lastElementChild) fourActions(menu, "PRIVATE title continued");
+  } });
+  f.list.lastElementChild.querySelector("a").textContent = "PRIVATE title";
+  const v = await popup({}, f);
+  v.get("debug").checked = true;
+  await v.get("debug").onchange();
+  v.choose(2);
+  await v.get("testMenu").onclick();
+  assert.equal(v.get("debugState").textContent, "Recording");
+  assert.equal(v.get("review").disabled, false);
+  await v.get("saveDebug").onclick();
+  const text = v.get("debugJSON").value;
+  const log = JSON.parse(text);
+  assert.ok(log.events.some(e => e.event === "candidates" && e.owner === "expanded" &&
+    e.flags.at(-1).match && e.flags.at(-1).relation === "row-prefix"));
+  assert.doesNotMatch(text + f.warnings, /PRIVATE|continued/);
+  v.get("closeDebug").onclick();
+  v.get("review").click();
+  f.list.lastElementChild.querySelector("a").textContent = "";
+  await v.get("confirm").onclick();
+  assert.equal((await f.call("report")).batch.done, 1);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:c", "close:c", "menu:c", "item:c", "confirm:c"]);
+});
+
+test("Test menu checks just the selected row and cannot delete or start a queue", async () => {
+  const v = await popup();
+  assert.ok(v.get("testMenu").hidden);
+  v.get("debug").checked = true;
+  await v.get("debug").onchange();
+  assert.ok(v.get("testMenu").disabled);
+  v.choose(2);
+  v.choose(0);
+  assert.ok(v.get("testMenu").disabled);
+  await v.get("testMenu").onclick();
+  v.choose(0);
+  assert.ok(!v.get("testMenu").hidden && !v.get("testMenu").disabled);
+  await v.get("testMenu").onclick();
+  assert.ok(v.boxes()[2].checked);
+  assert.ok(!v.get("review").disabled);
+  assert.equal((await v.call("report")).batch, null);
+  assert.deepEqual(v.log, ["menu:a", "close:a", "menu:c", "close:c"]);
+});
+
+for (const denied of [true, false]) test("View, copy, download and clear JSON without Blob, denied=" + denied, async () => {
+  let copied, selected = false;
+  const v = await popup({ navigator: { clipboard: { async writeText(text) {
+    if (denied) throw Error("denied");
+    copied = text;
+  } } } });
+  v.get("debug").checked = true;
+  await v.get("debug").onchange();
+  await v.get("saveDebug").onclick();
+  const field = v.get("debugJSON");
+  field.select = () => { selected = true; };
+  assert.ok(!v.get("debugReport").hidden);
+  const text = field.value;
+  assert.equal(JSON.parse(text).version, "1.0.0");
+  assert.equal(JSON.parse(text).events[0].event, "enabled");
+  const url = v.get("downloadDebug").getAttribute("href");
+  assert.match(url, /^data:application\/json;charset=utf-8,/);
+  assert.equal(decodeURIComponent(url.split(",")[1]), text);
+  await v.get("copyDebug").onclick();
+  assert.equal(selected, denied);
+  assert.equal(copied, denied ? undefined : text);
+  v.get("closeDebug").onclick();
+  assert.ok(v.get("debugReport").hidden);
+  assert.equal(field.value, "");
+  await v.get("saveDebug").onclick();
+  assert.equal(field.value, text);
+  await v.get("clearDebug").onclick();
+  assert.equal(field.value, "");
+  assert.equal(v.get("downloadDebug").getAttribute("href"), null);
+  assert.ok(v.get("debugReport").hidden && v.get("saveDebug").disabled);
+  assert.deepEqual(v.log, ["menu:a", "close:a"]);
+});
+
+for (const stuck of [false, true]) test("A scroll reset retries only positioning, stuck=" + stuck, async () => {
+  const f = fixture();
+  const link = f.list.lastElementChild.querySelector("a");
+  Object.defineProperties(f.list, { clientHeight: { value: 160 }, scrollHeight: { value: 3500 },
+    clientTop: { value: 0 } });
+  f.list.getBoundingClientRect = () => ({ top: 0 });
+  let top = 3000, calls = 0;
+  link.getBoundingClientRect = () => ({ top, height: 20 });
+  link.scrollIntoView = ({block}) => {
+    assert.equal(block, "center");
+    calls++;
+    top = 100;
+    if (calls === 1 || stuck) setTimeout(() => { top = 3000; }, 3);
+  };
+  Object.assign(f.context.AIM_CONFIG.ms, { scroll: 15, panel: 150 });
+  await debugRequest(f, "enable");
+  const result = await f.call("delete", (await f.call("scan")).rows[2]);
+  assert.equal(calls, stuck ? 3 : 2);
+  assert.equal(!!result.error, stuck);
+  assert.deepEqual(f.log, stuck ? [] : ["menu:c", "item:c", "confirm:c"]);
+  const { log } = await debugRequest(f, "save");
+  assert.equal(log.events.filter(e => e.event === "scroll-retry").length, calls - 1);
+  if (stuck) assert.equal(log.events.at(-1).reason, "scroll-unstable");
+});
+
+test("Allow pending animation completion handlers to run before a single command click", async () => {
+  let ready = false;
+  const f = fixture({ onOpen({menu}) {
+    let first = true;
+    menu.getAnimations = () => {
+      if (first) {
+        first = false;
+        return [{ playState: "running", effect: { getComputedTiming: () => ({ endTime: 1 }) } }];
+      }
+      queueMicrotask(() => { ready = true; });
+      return [];
+    };
+    queueMicrotask(() => {
+      const button = menu.lastElementChild;
+      const click = button.onclick;
+      button.onclick = () => ready ? click() : f.log.push("early");
+    });
+  } });
+  const result = await f.call("delete", (await f.call("scan")).rows[2]);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+for (const label of [null, "", "Удалить", "Удалить другой чат", "Delete all chats", "Delete thread «Part 2»"]) {
+  test("Only IDs identify the target when the accessible label is " + JSON.stringify(label), async () => {
+    const f = fixture({ unlinked: true, onOpen({menu}) {
+      const item = menu.lastElementChild;
+      if (label === null) item.removeAttribute("aria-label");
+      else item.setAttribute("aria-label", label);
+    }, onDialog({confirm}) {
+      confirm.setAttribute("aria-label", "Different title");
+    } });
+    const row = f.list.lastElementChild.querySelector("a");
+    row.textContent = "";
+    const picked = (await f.call("scan")).rows[2];
+    assert.equal(picked.title, "");
+    assert.equal((await f.call("preview", { id: "c", pinned: false })).menuReady, true);
+    assert.equal((await f.call("delete", { ...picked, title: "stale" })).error, undefined);
+    assert.deepEqual(f.log, ["menu:c", "close:c", "menu:c", "item:c", "confirm:c"]);
+  });
+}
+
+test("No title or aria-label read is needed anywhere in a deletion batch", async () => {
+  const unexpected = () => { throw Error("Unexpected read of a title or label"); };
+  function trapLabel(el) {
+    const read = el.getAttribute.bind(el);
+    el.getAttribute = key => key === "aria-label" ? unexpected() : read(key);
+  }
+  const f = fixture({ onOpen({menu}) { trapLabel(menu.lastElementChild); },
+    onDialog({confirm}) { trapLabel(confirm); } });
+  const { rows } = await f.call("scan");
+  for (const row of rows) Object.defineProperty(row, "title", { get: unexpected });
+  for (const link of f.list.querySelectorAll("a")) {
+    Object.defineProperties(link, { innerText: { get: unexpected }, textContent: { get: unexpected } });
+    trapLabel(link);
+  }
+  await f.call("start", [rows[2], rows[0]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 2, job.error);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c", "menu:a", "item:a", "confirm:a"]);
+});
+
+test("The popup sends only the selected ID and pin state for preview and deletion", async () => {
+  const f = fixture();
+  const messages = [];
+  const handle = f.handle;
+  f.handle = msg => {
+    if (msg.op === "preview" || msg.op === "start") messages.push(msg.thread || msg.threads[0]);
+    return handle(msg);
+  };
+  const v = await popup({}, f);
+  v.choose(2);
+  v.get("review").click();
+  f.list.firstElementChild.querySelector("a").textContent = "Retained title changed";
+  f.list.lastElementChild.querySelector("a").textContent = "Target title changed";
+  await v.get("confirm").onclick();
+  assert.deepEqual(messages, [{ id: "a", pinned: false }, { id: "c", pinned: false }]);
+  assert.equal((await f.call("report")).batch.done, 1);
+});
+
+for (const [kind, bind] of [
+  ["immediate move", ({node, menu, document}) => {
+    node.querySelector("div").append(menu);
+    document.body.append(menu);
+  }],
+  ["host reference", ({menu}) => menu.setAttribute("aria-labelledby", "actions-button-c")],
+  ["late controls", ({node, menu}) => {
+    menu.id = "new-menu";
+    node.querySelector("button").setAttribute("aria-controls", menu.id);
+  }],
+  ["owns", ({node, menu}) => {
+    menu.id = "new-menu";
+    node.querySelector("div").setAttribute("aria-owns", menu.id);
+  }]
+]) test("Verify a portal by " + kind + " with no title, label or expanded state", async () => {
+  const f = fixture({ unlinked: true, noOwner: true, onOpen(info) {
+    bind(info);
+    info.menu.lastElementChild.removeAttribute("aria-label");
+  } });
+  const r = await f.call("delete", { id: "c", pinned: false });
+  assert.equal(r.error, undefined);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
+});
+
+for (const [kind, change] of [
+  ["anonymous menu with an exact title", () => {}],
+  ["foreign label reference", ({menu}) => menu.setAttribute("aria-labelledby", "actions-button-b")],
+  ["foreign controls", ({node, menu}) => {
+    menu.id = "foreign";
+    node.nextElementSibling.querySelector("button").setAttribute("aria-owns", menu.id);
+  }],
+  ["another action container", ({menu, document}) => {
+    const host = document.createElement("div");
+    host.id = "actions-button-other";
+    document.body.append(host);
+    host.append(menu);
+  }],
+  ["two expanded triggers", ({node}) => {
+    node.querySelector("button").setAttribute("aria-expanded", "true");
+    node.nextElementSibling.querySelector("button").setAttribute("aria-expanded", "true");
+  }]
+]) test("Never use a matching label as ownership evidence for " + kind, async () => {
+  const f = fixture({ unlinked: true, noOwner: true, onOpen: change });
+  await debugRequest(f, "enable");
+  const result = await f.call("delete", (await f.call("scan")).rows[0]);
+  assert.ok(result.error);
+  assert.deepEqual(f.log, ["menu:a"]);
+  const log = (await debugRequest(f, "save")).log;
+  if (kind.startsWith("anonymous")) assert.equal(log.events.at(-1).reason, "owner-unverified");
+  assert.doesNotMatch(JSON.stringify(log), /Одинаковое название|actions-button-/);
+});
+
+for (const [kind, change] of [
+  ["expanded owner disappears", ({node}) => node.querySelector("button").setAttribute("aria-expanded", "false")],
+  ["new foreign reference", ({menu}) => menu.setAttribute("aria-labelledby", "actions-button-b")],
+  ["duplicate marker", ({menu}) => menu.append(menu.lastElementChild.cloneNode(true))],
+  ["marker becomes a bulk control", ({menu}) => menu.lastElementChild.setAttribute("data-id", "deleteAllButton")]
+]) test("Recheck ownership and marker before clicking when " + kind, async () => {
+  const f = fixture({ unlinked: true, onOpen(info) { setTimeout(() => change(info), 3); } });
+  f.context.AIM_CONFIG.ms.menuReady = 12;
+  assert.ok((await f.call("delete", { id: "a", pinned: false })).error);
+  assert.deepEqual(f.log.filter(entry => !entry.startsWith("close:")), ["menu:a"]);
+});
+
+for (const duplicate of [false, true]) test("A unique matching action host is required, duplicate=" + duplicate, async () => {
+  const f = fixture();
+  const host = f.list.firstElementChild.querySelector("div");
+  host.firstChild.setAttribute("aria-haspopup", "menu");
+  if (duplicate) f.document.body.append(host.cloneNode(true));
+  else host.removeAttribute("id");
+  assert.ok((await f.call("delete", { id: "a", pinned: false })).error);
+  assert.deepEqual(f.log, []);
+});
+
+test("An aria-label alone cannot approve an unidentified confirmation", async () => {
+  const f = fixture({ onDialog({confirm}) {
+    confirm.textContent = "";
+    confirm.setAttribute("aria-label", "Delete");
+  } });
+  assert.ok((await f.call("delete", { id: "a", pinned: false })).error);
+  assert.deepEqual(f.log, ["menu:a", "item:a"]);
 });

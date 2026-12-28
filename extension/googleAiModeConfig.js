@@ -33,8 +33,8 @@ globalThis.AIM_CONFIG = {
   panelId: "aim-lhs-panel-threads-view-container",
   expand: ':is(button, [role="button"])[aria-controls][aria-expanded="false"]',
   sidebar: '[data-xid="m3fCN"]',
-  openSidebar: 'button[jsname="JIu0P"][aria-label]:not([aria-controls])',
-  openRail: '[data-lhsb="rail"] button[data-lhsb="open"][aria-label]:not([aria-controls])',
+  openSidebar: 'button[jsname="JIu0P"]:not([aria-controls])',
+  openRail: '[data-lhsb="rail"] button[data-lhsb="open"]:not([aria-controls])',
   historyButtons(opening) {
     const sidebar = opening ? this.sidebar : this.sidebar + ":has(#" + this.panelId + ")";
     return [this.expand, sidebar + " " + this.openSidebar, this.openRail].join(", ");
@@ -53,16 +53,16 @@ globalThis.AIM_CONFIG = {
   link: 'a[href]',
   skip: 'button, [role="button"], nav, form, input, textarea, select, svg, script, style, noscript, iframe, template, [role="menu"], [role="toolbar"]',
   pending: '[aria-busy="true"], [role="progressbar"], [data-streaming="true"], [data-complete="false"]',
-  // The accessible name includes the full title without the subtitle.
+  // List presentation, export and diagnostics only.
   title: '[data-thread-title], [role="heading"]',
   fullTitleAttributes: ["data-thread-title", "title"],
-  pin: '[data-pinned="true"], [role="img"][aria-label]:not([aria-hidden="true"])',
+  pin: '[data-pinned="true"], [role="img"]:not([aria-hidden="true"])',
   pinExclude: 'button, [role="button"], [role="menuitem"]',
   trigger: ':is(button, [role="button"]):is([aria-haspopup="menu"], [aria-haspopup="true"])',
   actionPrefix: "actions-button-",
   get actionHost() { return '[id^="' + this.actionPrefix + '"]'; },
   control: 'button, [role="button"]',
-  linked: '[aria-controls]',
+  linked: '[aria-controls], [aria-owns]',
   identified: '[id]',
   popupMenu: '[role="menu"]',
   popupItem: '[role="menuitem"]',
@@ -72,7 +72,7 @@ globalThis.AIM_CONFIG = {
   menuItem: 'button, [role="button"], [role="menuitem"], [role="option"], g-menu-item, [role="listitem"][jsaction], a[href]',
   dialog: 'dialog[open], [aria-modal="true"], [role="alertdialog"], [role="dialog"]',
   confirm: ':is(button, [role="button"])',
-  decorative: 'svg[aria-hidden="true"], svg:not([aria-label])',
+  decorative: 'svg',
   icon: '[aria-hidden="true"]',
   iconWords: ["delete", "delete_outline", "delete_forever"],
   more: 'button, [role="button"]',

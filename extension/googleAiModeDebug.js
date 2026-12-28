@@ -3,14 +3,14 @@
  */
 
 // One recorder per content script. Never serialize nodes, raw attributes, messages or errors.
-globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
+globalThis.createAimDebug = ({ c, visible, threadId, readThread, norm }) => {
   const capacity = 256;
   let active = false, captured = false, started, dropped = 0, events = [];
   let target, refs, observer, previous, itemKey, step, ordinal, total;
   const nodes = (root, selector) => root ? [...root.querySelectorAll(selector)] : [];
   const count = (root, selector) => nodes(root, selector).filter(visible).length;
   const attributes = ["hidden", "aria-hidden", "aria-busy", "disabled", "aria-disabled", "inert",
-    "aria-controls", "aria-expanded", "aria-label", "data-thread-id", "data-id", "role", "id"];
+    "aria-controls", "aria-owns", "aria-labelledby", "aria-expanded", "aria-label", "data-thread-id", "data-id", "role", "id"];
   const tags = new Set(["a", "button", "div", "span", "li", "ul", "section", "aside", "dialog"]);
   const roles = new Set(["button", "menu", "menuitem", "list", "listitem", "option", "dialog", "alertdialog"]);
 
@@ -26,6 +26,28 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
     return result;
   }
 
+  // These comparisons run only while recording. They cannot authorize or
+  // veto a command. Keep labels and titles out of the report.
+  function labelFlags(el) {
+    const title = norm(target.title);
+    const label = norm(el.getAttribute(c.attributes.label));
+    const containsTitle = !!title && label.includes(title);
+    const names = c.deleteLabels.map(norm).filter(name => label.includes(name));
+    const withTitle = containsTitle && c.titleLabels.some(pattern => {
+      const match = action => norm(pattern.replace("{action}", action).replace("{title}", () => title)) === label;
+      return pattern.includes("{action}") ? names.some(match) : match("");
+    });
+    let relation;
+    if (label && title && !withTitle) {
+      const quoted = /^(.+?):? ["«“](.+)["»”]$/.exec(label);
+      const value = quoted?.[2].trim();
+      relation = !value || !names.includes(quoted[1]) ? "unknown-format" :
+        value.startsWith(title) ? "row-prefix" : value.endsWith(title) ? "row-suffix" :
+        value.includes(title) ? "row-fragment" : title.startsWith(value) ? "menu-prefix" : "different";
+    }
+    return { hasLabel: !!label, containsTitle, withTitle, relation };
+  }
+
   // This is a fixed vocabulary, not a redaction pass over a captured error string.
   const reasons = [
     ["Could not identify the delete command", "command-not-recognized"],
@@ -36,10 +58,13 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
     ["The menu was replaced", "menu-replaced"],
     ["The menu button changed", "trigger-replaced"],
     ["The menu link changed", "link-changed"],
+    ["Could not verify the menu owner", "owner-unverified"],
+    ["The menu owner changed", "owner-changed"],
     ["The menu button was disabled", "trigger-disabled"],
     ["The menu did not settle", "menu-unstable"],
     ["The delete command changed", "command-changed"],
     ["The selected row changed", "row-changed"],
+    ["The selected row did not settle", "scroll-unstable"],
     ["The history changed", "history-changed"],
     ["The history is incomplete", "incomplete-after-scroll"],
     ["The selected chat is unavailable", "target-missing"],
@@ -92,7 +117,9 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
     const rows = nodes(panel, c.thread);
     const matches = target ? rows.filter(el => threadId(el) === target.id) : [];
     const el = matches.length === 1 ? matches[0] : null;
-    const entry = el && readThread(el);
+    const details = {};
+    const entry = el && readThread(el, details);
+    if (entry && target.title === undefined) target.title = entry.title;
     const button = refs?.trigger;
     const menu = refs?.menu;
     const link = button?.getAttribute(c.attributes.controls)?.trim();
@@ -103,7 +130,7 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
       deleteMarkers: markers.length, visibleMarkers: markers.filter(visible).length,
       ...(markers.length === 1 && !menu && { markerPath: path(markers[0]) }),
       panelBusy: !!panel && (panel.matches(c.pending) || count(panel, c.pending) > 0),
-      ...(target && { matches: matches.length, rowIndex: el ? rows.indexOf(el) : -1,
+      ...(target && { ...details, matches: matches.length, rowIndex: el ? rows.indexOf(el) : -1,
         rowTop: el ? Math.round(el.getBoundingClientRect().top) : null,
         sameNode: refs && !!el && el === refs.row, visibleRow: !!visible(el),
         sameTitle: entry?.title === target.title, samePin: entry?.pinned === target.pinned }),
@@ -162,7 +189,7 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
     begin: safe((kind, expected, job) => {
       release();
       step = kind;
-      target = expected;
+      target = { id: expected.id, pinned: expected.pinned };
       ordinal = job ? job.done + 1 : 1;
       total = job?.total ?? 1;
       push("begin", { preview: kind === "preview" });
@@ -191,18 +218,18 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread }) => {
       }));
       observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: attributes });
     }),
-    candidates: safe((menu, items, inspect) => {
+    candidates: safe((menu, items, inspect, owner) => {
       if (!refs) return;
       const item = items.find(el => el.closest(c.deleteMarker));
       const flags = items.slice(0, 10).map(el => {
-        const { enabled, denied, short, withTitle, hasLabel, match, containsTitle } = inspect(el);
-        return { marked: !!el.closest(c.deleteMarker), menuItem: el.matches(c.popupItem),
-          enabled, denied, short, withTitle, hasLabel, match, containsTitle };
+        const marked = !!el.closest(c.deleteMarker);
+        return { marked, menuItem: el.matches(c.popupItem), ...inspect(el),
+          ...(marked && labelFlags(el)) };
       });
       const key = JSON.stringify(flags);
       if (refs.menu === menu && refs.command === item && itemKey === key) return;
       changes();
-      push("candidates", { count: items.length, flags, command: path(item),
+      push("candidates", { owner, count: items.length, flags, command: path(item),
         replaced: !!refs.command && refs.command !== item,
         activeAnimations: menu.getAnimations?.().filter(a => a.playState === "running").length });
       refs.menu = menu;

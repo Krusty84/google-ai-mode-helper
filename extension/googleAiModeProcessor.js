@@ -14,6 +14,8 @@
   const fail = message => { throw new Error(message); };
   const changed = "The history changed. Refresh the list and check your selection.";
   class PageMismatch extends Error {}
+  class MenuFailure extends Error {}
+  const stopMenu = reason => { throw new MenuFailure(reason); };
   const mismatch = message => { throw new PageMismatch(message); };
   const rendered = el => el && el.isConnected &&
     el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible";
@@ -22,9 +24,12 @@
 
   function errorText(error, step) {
     const detail = step ? step + ". " + error.message : error.message;
-    if (!(error instanceof PageMismatch)) return detail;
-    console.warn("[Google AI Mode Helper] " + detail);
-    return c.pageChanged;
+    // Only log our own fixed messages. A later scan can report a hidden panel instead.
+    if (error instanceof PageMismatch || error instanceof MenuFailure ||
+        (step === "Chat menu" && error.message === changed)) {
+      console.warn("[Google AI Mode Helper] " + detail);
+    }
+    return error instanceof PageMismatch ? c.pageChanged : detail;
   }
 
   function only(nodes) {
@@ -62,41 +67,67 @@
     return scope === thread || all(scope, c.thread).length === 1 ? scope : thread;
   }
 
-  function threadTitle(thread, row) {
+  function threadTitle(thread, details) {
     const heading = thread.querySelector(c.title);
-    const text = heading?.textContent?.trim() || (!thread.childElementCount && thread.textContent?.trim()) ||
-      (thread.innerText || thread.textContent || thread.getAttribute(attr.label) ||
-        row.innerText || "").trim().split("\n")[0].trim();
-    // Only expand a visibly abbreviated title from the same row, never from a menu.
-    const ellipsis = /(?:…|\.\.\.)$/;
-    if (!ellipsis.test(text)) return text;
-    const prefix = text.replace(ellipsis, "").trim();
-    if (!prefix) return text;
-    const titles = new Set();
-    for (const el of [heading, thread]) {
-      for (const name of c.fullTitleAttributes) {
-        const value = el?.getAttribute(name)?.trim();
-        if (value?.startsWith(prefix) && value.length > prefix.length && !ellipsis.test(value)) titles.add(value);
+    const plain = !thread.childElementCount && thread.textContent?.trim();
+    // Keep line breaks inside a title together. A subtitle in the next block
+    // must not enter the title. Do not infer a longer title from a popup.
+    let source = heading;
+    if (details) details.titleSource = heading ? "heading" : plain ? "plain" : "first-line";
+    let text = (heading?.innerText || heading?.textContent || plain || "").trim();
+    if (!text) {
+      const lines = (thread.innerText || thread.textContent || "").trim();
+      text = lines.split("\n")[0].trim();
+      const first = thread.firstElementChild;
+      const block = first?.innerText?.trim();
+      if (block && (lines === block || lines.startsWith(block + "\n"))) {
+        source = first;
+        if (first.nextElementSibling || first.querySelector("br")) {
+          text = block;
+          if (details) details.titleSource = "block";
+        }
       }
     }
-    return titles.size === 1 ? [...titles][0] : text;
+    const ellipsis = /(?:…|\.\.\.)$/;
+    const prefix = text.replace(ellipsis, "").trim();
+    if (!prefix) return text;
+    // Some rows omit the ellipsis but expose a full title in metadata.
+    // Conflicting values cannot resolve an abbreviation.
+    const titles = new Set();
+    for (const el of [source, thread]) {
+      for (const name of c.fullTitleAttributes) {
+        const value = el?.getAttribute(name)?.trim();
+        if (value?.startsWith(prefix) && !ellipsis.test(value)) titles.add(value);
+      }
+    }
+    const [full] = titles;
+    if (titles.size !== 1 || full.length <= prefix.length) return text;
+    if (details) details.titleSource = "metadata";
+    return full;
   }
 
-  function readThread(thread) {
+  // The delete queue carries only identity and pin state. Reading titles is
+  // reserved for the list, export and opt-in diagnostics.
+  function identity(thread) {
     const id = threadId(thread);
     if (!id) return;
     const row = threadScope(thread);
-    const title = threadTitle(thread, row);
-    if (!title) return;
     const pinned = row.matches(c.pin) || all(row, c.pin).some(el => !el.closest(c.pinExclude));
-    return { id, title, pinned, thread };
+    return { id, pinned };
   }
 
-  function scan(root) {
+  function readThread(thread, details) {
+    const key = identity(thread);
+    if (!key) return;
+    const title = threadTitle(thread, details);
+    return { ...key, title, thread };
+  }
+
+  function scan(root, read = readThread) {
     const rows = new Map();
     for (const thread of all(root, c.thread)) {
       if (!visible(thread)) continue;
-      const entry = readThread(thread);
+      const entry = read(thread);
       if (!entry) continue;
       if (rows.has(entry.id)) mismatch("Duplicate chat ID. Reload the page.");
       rows.set(entry.id, entry);
@@ -108,15 +139,18 @@
     return only(all(root, c.thread).filter(el => threadId(el) === id));
   }
 
-  function snapshot(root = panel(), retained = []) {
-    const rows = scan(root);
-    for (const entry of retained) checkEntry(rows, entry);
-    return [...rows.values()].map(({ id, title, pinned }) => ({ id, title, pinned }));
+  function snapshot(root = panel()) {
+    return [...scan(root).values()].map(({ id, title, pinned }) => ({ id, title, pinned }));
   }
 
-  function checkEntry(entries, { id, title, pinned }) {
-    const current = entries.get(id);
-    if (!current || current.title !== title || current.pinned !== pinned) fail(changed);
+  function deleteSnapshot(root = panel(), retained = []) {
+    const rows = scan(root, identity);
+    for (const entry of retained) checkEntry(rows, entry);
+    return [...rows.values()];
+  }
+
+  function checkEntry(entries, { id, pinned }) {
+    if (!entries.has(id) || entries.get(id).pinned !== pinned) fail(changed);
   }
 
   function activeIds() {
@@ -152,33 +186,24 @@
     return text;
   }
 
-  // The accessible name can include the full title before or after the action.
-  function actionMatcher(labels, title) {
-    const names = new Set(labels.map(norm));
-    const blocked = new Set(c.blockedLabels.map(norm));
-    const fullTitle = norm(title);
-    function matchesTitle(label) {
-      if (!fullTitle || !label.includes(fullTitle)) return false;
-      const actions = [...names].filter(name => label.includes(name));
-      return c.titleLabels.some(pattern => {
-        const matches = name => norm(pattern.replace("{action}", name).replace("{title}", () => fullTitle)) === label;
-        return pattern.includes("{action}") ? actions.some(matches) : matches("");
-      });
-    }
-    return el => {
-      const text = actionText(el);
-      const label = norm(el.getAttribute(attr.label));
-      const short = names.has(text);
-      const withTitle = matchesTitle(label);
-      const denied = blocked.has(label) || blocked.has(text);
-      const enabled = ready(el);
-      const match = enabled && !denied && (
-        (short && (!label || names.has(label) || withTitle)) ||
-        (!text && names.has(label))
-      );
-      return { match, enabled, denied, short, withTitle, hasLabel: !!label,
-        containsTitle: !!fullTitle && label.includes(fullTitle) };
-    };
+  // The caption is a safety check against bulk or unknown commands.
+  // Never substitute an accessible name for the visible action.
+  const deleteCaptions = new Set(c.deleteLabels.map(norm));
+  const bulkCaptions = new Set(c.blockedLabels.map(norm));
+  function inspectDelete(el) {
+    const text = actionText(el);
+    const short = deleteCaptions.has(text);
+    const denied = bulkCaptions.has(text);
+    const enabled = ready(el);
+    return { short, denied, enabled, match: enabled && short && !denied };
+  }
+
+  function moreCommand(el) {
+    const names = c.moreLabels.map(norm);
+    const text = actionText(el);
+    const label = norm(el.getAttribute(attr.label));
+    return { match: ready(el) && (text || label) && (!text || names.includes(text)) &&
+      (!label || names.includes(label)) };
   }
 
   function action(root, selector, inspect) {
@@ -227,20 +252,15 @@
 
   const dialogs = () => innermost(all(document, c.dialog).filter(visible));
 
-  function diagnostics(items, inspect) {
+  function diagnostics(items) {
     // Report match flags only. Accessible names can contain private chat titles.
     return items.slice(0, 10).map((el, index) => {
-      const info = inspect(el);
+      const info = inspectDelete(el);
       const flags = [];
       if (el.closest(c.deleteMarker)) flags.push("deleteButton");
       if (!info.enabled) flags.push("unavailable");
       if (info.denied) flags.push("blocked");
       if (info.short) flags.push("text ✓");
-      if (info.withTitle) flags.push("title ✓");
-      if (info.hasLabel && !info.withTitle && !info.match) {
-        flags.push("aria ≠");
-        if (info.short) flags.push(info.containsTitle ? "title present" : "title absent");
-      }
       return (index + 1) + " " + (flags.join(", ") || "—");
     }).join(" · ");
   }
@@ -252,71 +272,152 @@
   }
 
   function menuButton(thread) {
-    const root = thread.closest(c.panel);
-    const scope = threadScope(thread);
     const id = c.actionPrefix + threadId(thread);
-    const host = only(all(root, c.actionHost).filter(el => el.id === id));
-    const controls = new Set(all(scope, c.trigger));
-    if (host) {
-      if (host.matches(c.control)) controls.add(host);
-      else for (const el of all(host, c.control)) controls.add(el);
-    }
-    // Google first renders the menu inside the action button container.
-    const button = only([...controls].filter(el => !el.closest(c.popupMenu)));
-    if (!button) return;
+    const host = only(all(document, c.actionHost).filter(el => el.id === id));
+    if (!host || !thread.closest(c.panel).contains(host)) return;
+    checkOwner(host, thread);
+    const controls = host.matches(c.control) ? [host] : all(host, c.control);
+    const button = only(controls.filter(el => !el.closest(c.popupMenu)));
+    if (!button || button.closest(c.actionHost) !== host) return;
     checkOwner(button, thread);
-    const action = button.closest(c.actionHost);
-    if (action && action !== host) fail(changed);
     return button;
   }
 
-  async function useChatMenu(thread, check, inspect, report, preview) {
+  // A portal can be created under the action host, then moved into <body>
+  // within the same event. Keep the actual menu node as evidence of ownership.
+  function watchHost(host) {
+    const seen = new WeakSet(all(host, c.popupMenu));
+    function record(records) {
+      for (const change of records) {
+        for (const el of [...change.addedNodes, ...change.removedNodes]) {
+          if (el.nodeType !== 1) continue;
+          if (el.matches(c.popupMenu)) seen.add(el);
+          for (const menu of all(el, c.popupMenu)) seen.add(menu);
+        }
+      }
+    }
+    const observer = new window.MutationObserver(record);
+    observer.observe(host, { childList: true, subtree: true });
+    return {
+      saw(menu) {
+        record(observer.takeRecords());
+        return seen.has(menu);
+      },
+      stop() { observer.disconnect(); }
+    };
+  }
+
+  const links = el => [el.getAttribute(attr.controls), el.getAttribute("aria-owns")]
+    .filter(value => value !== null).map(value => value.trim());
+
+  // An entering menu can have its final markup before it accepts commands.
+  function menuMoving(menu, item) {
+    for (let el = item; el; el = el.parentElement) {
+      if (el.matches('[aria-busy="true"]')) return true;
+      if (el.getAnimations?.().some(animation => animation.playState === "running" &&
+          Number.isFinite(animation.effect?.getComputedTiming().endTime))) return true;
+      if (el === menu) break;
+    }
+    return false;
+  }
+
+  async function useChatMenu(thread, check, report, preview) {
     report("⋮ button");
     const button = () => menuButton(thread);
     // Hover styles can hide an explicit menu trigger even when its row has focus.
     const canOpen = el => el && !el.closest(c.hidden) && !el.closest(c.disabled) &&
       (el.matches(c.trigger) || rendered(el));
     if (!visible(button())) thread.focus({ preventScroll: true });
-    const trigger = await wait(() => {
+    let trigger = await wait(() => {
       check();
       const el = button();
       return canOpen(el) && el;
     }, c.ms.trigger, "Could not find the chat menu button.", mismatch);
     trigger.focus({ preventScroll: true });
     check();
-    if (button() !== trigger || !canOpen(trigger) || dialogs().length) fail(changed);
+    if (button() !== trigger || !canOpen(trigger) || dialogs().length || !rowInView(thread)) fail(changed);
 
-    const controls = () => trigger.getAttribute(attr.controls)?.trim();
-    const original = controls();
+    const opener = trigger;
+    const popupType = opener.getAttribute("aria-haspopup");
     const host = trigger.closest(c.actionHost);
-    if (original === "" || (!original && !host)) mismatch("Could not verify the chat menu button.");
-    if (original && visible(document.getElementById(original))) fail("Close the open menu first.");
+    const ownerLink = () => only([...new Set([...links(trigger), ...links(host)])]);
+    let menuId = ownerLink();
+    const expanded = () => trigger.getAttribute("aria-expanded") === "true" || host.getAttribute("aria-expanded") === "true";
+    if (menuId === "" || /\s/.test(menuId || "")) mismatch("Could not verify the chat menu button.");
+    if (expanded()) fail("Close the open menu first.");
+    if (menuId && visible(document.getElementById(menuId))) fail("Close the open menu first.");
     const menuParts = c.menu + ", " + c.directItem;
     const previous = new Set(all(document, menuParts).filter(visible));
     const fresh = el => !previous.has(el) && visible(el);
     report("Chat menu");
-    debug.watch(thread, trigger);
-    trigger.click();
-    debug.mark("menu-click-returned");
-
-    let openedMenu, items;
+    const scope = threadScope(thread);
+    const origin = watchHost(scope.contains(host) ? scope : host);
+    let openedMenu, openedId, ownerKind, pendingOwner, items = [];
     function locateMenu() {
-      check(true);
-      if (button() !== trigger || trigger.closest(c.disabled) || controls() !== original ||
-          trigger.closest(c.actionHost) !== host) fail(changed);
+      thread = check(true, host);
+      const current = button();
+      // Keep the original action container as the anchor. Never follow a new row
+      // or a new menu on the strength of a title, which need not be unique.
+      if (current !== trigger) {
+        if (!host?.isConnected || trigger.isConnected || !current ||
+            current.tagName !== opener.tagName || current.closest(c.actionHost) !== host ||
+            current.getAttribute("aria-haspopup") !== popupType) {
+          stopMenu("The menu button changed. No command was sent.");
+        }
+        trigger = current;
+      }
+      const link = ownerLink();
+      // Google may set the ID reference on the opening click. Never switch
+      // targets or fall back to a portal when a previously seen link is lost.
+      if (!openedMenu && !menuId && link && !/\s/.test(link)) menuId = link;
+      if (link !== menuId || trigger.closest(c.actionHost) !== host) {
+        stopMenu("The menu link changed. No command was sent.");
+      }
+      // A detached popup can make the whole background inert. A disabled
+      // button or row is still a hard stop, and the command itself must be ready.
+      const blocked = trigger.closest(c.disabled);
+      if (blocked && (!blocked.hasAttribute("inert") || !blocked.contains(thread.closest(c.panel)) ||
+          trigger.closest('[disabled], [aria-disabled="true"]'))) {
+        stopMenu("The menu button was disabled. No command was sent.");
+      }
       // Google can open a menu with no ID outside the history panel.
       const popup = only(all(document, c.popupMenu).filter(fresh));
-      const menu = original ? document.getElementById(original) : popup;
+      const menu = menuId ? document.getElementById(menuId) : popup;
       if (!fresh(menu)) return;
       checkOwner(menu, thread);
-      if ((popup && popup !== menu) || (openedMenu && openedMenu !== menu) ||
-          menu.contains(trigger) || menu.querySelector(c.thread)) fail(changed);
+      if (openedMenu && (openedMenu !== menu || menu.id !== openedId)) stopMenu("The menu was replaced. No command was sent.");
+      if ((popup && popup !== menu) || menu.contains(trigger) || menu.querySelector(c.thread)) fail(changed);
+      const container = menu.closest(c.actionHost);
+      if (container && container !== host) fail(changed);
       if (menu.id) {
-        const owner = only(all(document, c.linked).filter(el => el.getAttribute(attr.controls).split(/\s+/).includes(menu.id)));
-        if (only(all(document, c.identified).filter(el => el.id === menu.id)) !== menu ||
-            owner !== (original ? trigger : undefined)) fail(changed);
+        if (only(all(document, c.identified).filter(el => el.id === menu.id)) !== menu) fail(changed);
+        const owners = all(document, c.linked).filter(el => links(el).some(ids => ids.split(/\s+/).includes(menu.id)));
+        if (owners.some(el => el !== trigger && el !== host) || (menuId && !owners.length)) fail(changed);
       }
       if (dialogs().some(dialog => !dialog.contains(menu))) fail(changed);
+
+      // aria-labelledby is an ID reference. Never compare the label's text.
+      let labelled = false;
+      for (const id of menu.getAttribute("aria-labelledby")?.trim().split(/\s+/) || []) {
+        if (!id) continue;
+        const ref = only(all(document, c.identified).filter(el => el.id === id));
+        if (ref === trigger || ref === host) labelled = true;
+        else if (ref?.closest(c.actionHost) || id.startsWith(c.actionPrefix)) fail(changed);
+      }
+      const openHosts = new Set(all(document, '[aria-expanded="true"]')
+        .map(el => el.closest(c.actionHost)).filter(Boolean));
+      if (!menuId && [...openHosts].some(el => el !== host)) fail(changed);
+      const local = container === host || scope.contains(menu);
+      const kind = menuId ? "linked" : labelled ? "labelled-by" :
+        local || origin.saw(menu) ? "in-row" : expanded() ? "expanded" : null;
+      if (!kind || (ownerKind && ownerKind !== kind)) {
+        if (openedMenu) stopMenu("The menu owner changed. No command was sent.");
+        if (!pendingOwner) debug.mark("owner-unverified");
+        pendingOwner = true;
+        return;
+      }
+      pendingOwner = false;
+      ownerKind = kind;
       return menu;
     }
 
@@ -324,43 +425,75 @@
       const menu = locateMenu();
       if (!menu) return;
       openedMenu = menu;
-      // Check the whole command, even when a nested label matches the delete text.
+      openedId = menu.id;
       const candidates = all(menu, c.menuItem + ", " + c.deleteMarker).filter(fresh);
       items = innermost(candidates);
-      debug.candidates(menu, items, inspect);
-      const item = only(items.filter(el => {
-        const info = inspect(el);
-        return info.match && info.short;
-      }));
-      const marker = item?.closest(c.deleteMarker);
-      if (!marker || marker === menu || !menu.contains(marker)) return;
-      if (!original && (!item.matches(c.popupItem) || previous.has(marker) || !inspect(item).withTitle ||
-          only(items.filter(el => el.closest(c.deleteMarker))) !== item)) return;
-      if (candidates.some(el => el !== item && el.contains(item) && !inspect(el).match)) return;
+      debug.candidates(menu, items, inspectDelete, ownerKind);
+
+      // A marker can be the button or a boxless wrapper. Never walk upwards
+      // from a decorative span into an unrelated command.
+      const marker = only(all(menu, c.deleteMarker));
+      if (!marker || previous.has(marker)) return;
+      const item = only(items.filter(el => marker.contains(el) &&
+        el.matches(c.control + ", " + c.popupItem)));
+      if (!item || (!menuId && !item.matches(c.popupItem)) || !inspectDelete(item).match) return;
+      checkOwner(item, thread);
+      const parentMenu = item.closest(c.popupMenu);
+      if ((parentMenu && parentMenu !== menu) || item.closest("[data-id]") !== marker ||
+          item.closest(c.link)) fail(changed);
+      if (candidates.some(el => el !== item && el.contains(item) && !inspectDelete(el).match)) return;
+      if (items.some(el => el !== item && inspectDelete(el).match)) mismatch("Multiple elements match. Check the page.");
       return item;
     }
 
     let commandStarted = false;
     try {
-      const item = await wait(locate, c.ms.menu, () => items
-        ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items, inspect)
-        : "Google did not open a menu after the click on ⋮.", mismatch);
-      await sleep(c.ms.menuReady);
-      if (locate() !== item) fail(changed);
+      debug.watch(thread, trigger);
+      trigger.click();
+      debug.mark("menu-click-returned");
+      let item = await wait(locate, c.ms.menu, () => {
+        if (pendingOwner) stopMenu("Could not verify the menu owner. Press Esc to close the menu.");
+        return openedMenu ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items)
+          : "Google did not open a menu after the click on ⋮.";
+      }, mismatch);
+      const signature = el => [el.tagName, el.getAttribute("role"), el.getAttribute("href"), actionText(el)];
+      const originalItem = signature(item);
+      let moving = menuMoving(openedMenu, item);
+      const deadline = Date.now() + c.ms.menu;
+      for (;;) {
+        const owner = thread, control = trigger;
+        await sleep(c.ms.menuReady);
+        const current = locate();
+        if (!current || (current !== item && item.isConnected) ||
+            signature(current).some((value, i) => value !== originalItem[i])) {
+          stopMenu("The delete command changed. No command was sent.");
+        }
+        // A finished animation can still have pending completion callbacks.
+        // Require an idle sample on both sides of the readiness interval.
+        const stillMoving = menuMoving(openedMenu, current);
+        if (current === item && thread === owner && trigger === control && !moving && !stillMoving) break;
+        moving = stillMoving;
+        if (Date.now() >= deadline) stopMenu("The menu did not settle. No command was sent.");
+        item = current;
+      }
       if (preview) return;
       report("Delete command");
       const menuDialogs = new Set(dialogs());
       commandStarted = true;
       press(item);
-      return menuDialogs;
+      return { menuDialogs, menu: openedMenu };
     } finally {
+      origin.stop();
       // An unrecognized command can leave the history aria-hidden during the next scan.
       // Never toggle a replacement menu or interfere with a pending deletion.
       if (!commandStarted) debug.mark("before-menu-cleanup");
       const menuOpen = () => visible(openedMenu) || items.some(visible);
       if (!commandStarted && openedMenu && menuOpen() && locateMenu() === openedMenu) {
-        trigger.click();
-        if (menuOpen()) await sleep(c.ms.menuReady);
+        // Do not click a replacement button or a control in an inert panel.
+        if (trigger === opener && !trigger.closest(c.disabled)) {
+          trigger.click();
+          if (menuOpen()) await sleep(c.ms.menuReady);
+        }
         if (menuOpen() && locateMenu() === openedMenu) {
           const target = items.find(el => openedMenu.contains(el) && visible(el)) || openedMenu;
           target.dispatchEvent(new KeyboardEvent("keydown", {
@@ -369,7 +502,7 @@
         }
         // Google can render unrelated lists while the menu closes.
         const remaining = el => fresh(el) && (el.getAttribute("role") !== "list" ||
-          all(el, c.menuItem).some(item => inspect(item).match));
+          all(el, c.menuItem).some(item => inspectDelete(item).match));
         await wait(() => visible(thread) && !menuOpen() && !(openedMenu.id && visible(document.getElementById(openedMenu.id))) &&
           !dialogs().length && !all(document, menuParts).some(remaining),
           c.ms.menu, "Close the Google menu and reopen the popup.");
@@ -401,6 +534,20 @@
     return url.href;
   }
 
+  // getClientRects() also includes rows clipped by a scrolling history panel.
+  function rowInView(thread) {
+    const rect = thread.getBoundingClientRect();
+    const y = rect.top + rect.height / 2;
+    if (y < 0 || y >= window.innerHeight) return false;
+    for (let parent = thread.parentElement; parent; parent = parent.parentElement) {
+      if (!parent.clientHeight || parent.scrollHeight <= parent.clientHeight ||
+          getComputedStyle(parent).overflowY === "visible") continue;
+      const top = parent.getBoundingClientRect().top + parent.clientTop;
+      if (y < top || y >= top + parent.clientHeight) return false;
+    }
+    return true;
+  }
+
   async function processThread(expected, preview, report, job = null, history = null) {
     const href = job ? job.href : location.href;
     const active = job?.activeId === expected.id;
@@ -415,6 +562,12 @@
     report("Find chat");
     let expanded = false;
     const containsAll = (ids, entries) => entries.every(entry => ids.has(entry.id));
+    let settling = false, sample, settleTimer, moves = 0;
+    function scroll(thread) {
+      moves++;
+      sample = null;
+      thread.scrollIntoView({ block: rowInView(thread) ? "nearest" : "center", behavior: "instant" });
+    }
     const locate = (required = null) => wait(() => {
       context();
       if (dialogs().length) fail("Close the Google dialog.");
@@ -422,45 +575,98 @@
       const thread = root && selectedThread(root, expected.id);
       if (visible(thread)) {
         verify(thread);
+        if (moves && !rowInView(thread)) {
+          // A redraw can restore scrollTop to zero. Only retry positioning, never a click.
+          settling = true;
+          if (moves < 3) {
+            debug.mark("scroll-retry");
+            scroll(thread);
+          }
+          return;
+        }
+        if (settling) {
+          const top = thread.getBoundingClientRect().top;
+          if (root.matches(c.pending) || all(root, c.pending).some(visible)) {
+            sample = null;
+            return;
+          }
+          if (sample?.thread !== thread || sample.top !== top || sample.root !== root) {
+            // Time spent in a blocked event loop is not a completed redraw.
+            clearTimeout(settleTimer);
+            sample = { root, thread, top, stable: false };
+            const current = sample;
+            settleTimer = setTimeout(() => { current.stable = true; }, c.ms.scroll);
+            return;
+          }
+          if (!sample.stable) return;
+        }
         if (required) {
           const ids = new Set(all(root, c.thread).map(threadId));
           if (!containsAll(ids, required)) return;
         }
         return { root, thread };
       }
+      sample = null;
       if (!root && !expanded) expanded = expandHistory();
-    }, c.ms.panel, required
-      ? "The history is incomplete after scrolling. Refresh the list and check your selection."
-      : "The selected chat is unavailable. Expand the history panel and reopen the popup.");
+    }, c.ms.panel, () => {
+      if (moves >= 3) return "The selected row did not settle in the history panel. Check your selection.";
+      return required ? "The history is incomplete after scrolling. Refresh the list and check your selection."
+        : "The selected chat is unavailable. Expand the history panel and reopen the popup.";
+    });
 
     function verify(thread) {
-      const current = readThread(thread);
-      if (current?.id !== expected.id || current.title !== expected.title || current.pinned !== expected.pinned) fail(changed);
+      const current = identity(thread);
+      if (!current || current.id !== expected.id || current.pinned !== expected.pinned) fail(changed);
     }
 
-    // Scrolling can replace the link or the entire sidebar. Rebind only before opening a menu.
+    // A long scroll can cause a delayed redraw after the first two frames.
     const initial = await locate();
-    if (!preview && !history) history = snapshot(initial.root);
-    initial.thread.scrollIntoView({ block: "nearest", behavior: "instant" });
-    // Allow a scroll handler and its next-frame redraw to run. Frames can pause in hidden tabs.
-    if (!document.hidden && window.requestAnimationFrame) {
-      const redraw = new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
-      await Promise.race([redraw, sleep(c.ms.scroll)]);
+    if (!preview && !history) history = deleteSnapshot(initial.root);
+    const top = initial.thread.getBoundingClientRect().top;
+    const moved = event => {
+      if (event.target === document || event.target.contains?.(sample?.thread || initial.thread)) {
+        settling = true;
+        sample = null;
+      }
+    };
+    let target;
+    document.addEventListener("scroll", moved, true);
+    try {
+      scroll(initial.thread);
+      settling = !initial.thread.isConnected || initial.thread.getBoundingClientRect().top !== top;
+      // Give WebKit a chance to deliver scroll events before timing the quiet interval.
+      if (!document.hidden && window.requestAnimationFrame) {
+        const redraw = new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+        await Promise.race([redraw, sleep(c.ms.scroll)]);
+      }
+      target = await locate(history);
+    } finally {
+      clearTimeout(settleTimer);
+      document.removeEventListener("scroll", moved, true);
     }
-    const { root, thread } = await locate(history);
+    const root = target.root;
+    const row = threadScope(target.thread);
+    let thread = target.thread;
 
     // A modal can hide the panel from assistive technology while the row stays on screen.
-    function check(overlay = false) {
+    function check(overlay = false, host = null) {
       context();
-      if (!root.isConnected || !root.matches(c.panel) || selectedThread(root, expected.id) !== thread) fail(changed);
-      if (overlay ? !rendered(thread) : !visible(thread) || findPanel() !== root) fail(changed);
-      verify(thread);
+      if (!root.isConnected || !root.matches(c.panel)) fail(changed);
+      const current = selectedThread(root, expected.id);
+      if (!current || threadScope(current) !== row || (current !== thread &&
+          (thread.isConnected || !host?.isConnected || !row.contains(host)))) {
+        stopMenu("The selected row changed. Check your history.");
+      }
+      if (overlay ? !rendered(current) : !visible(current) || findPanel() !== root) fail(changed);
+      verify(current);
+      thread = current;
+      return thread;
     }
 
     check();
-    const inspect = actionMatcher(c.deleteLabels, expected.title);
-    const menuDialogs = await useChatMenu(thread, check, inspect, report, preview);
+    const command = await useChatMenu(thread, check, report, preview);
     if (preview) return;
+    const { menuDialogs, menu } = command;
 
     // A detached node alone cannot distinguish deletion from an unloaded page.
     const retained = history.filter(entry => entry.id !== expected.id);
@@ -488,11 +694,16 @@
       if (!dialog) return removed();
       sawDialog = true;
       check(true);
-      return action(dialog, c.confirm, inspect);
+      checkOwner(dialog, thread);
+      const button = action(dialog, c.confirm, inspectDelete);
+      if (button) checkOwner(button, thread);
+      return button;
     }
-    const confirm = await wait(findConfirm, c.ms.dialog, () => sawDialog
-      ? "The dialog is open, but the confirmation button is unavailable."
-      : "Google did not open a dialog. Could not verify chat removal.", mismatch);
+    const confirm = await wait(findConfirm, c.ms.dialog, () => {
+      if (sawDialog) return "The dialog is open, but the confirmation button is unavailable.";
+      if (visible(menu)) stopMenu("The menu stayed open after one click. Check your history before retrying.");
+      return "Google did not open a dialog. Could not verify chat removal.";
+    }, mismatch);
     if (confirm !== true) {
       report("Google confirmation");
       // The button can appear before Google attaches its click handler.
@@ -510,14 +721,14 @@
         return false;
       }
       stableSince ??= Date.now();
-      if (Date.now() - stableSince >= c.ms.settle) return snapshot(panel(), retained);
+      if (Date.now() - stableSince >= c.ms.settle) return deleteSnapshot(panel(), retained);
     }, c.ms.removal + c.ms.settle, "Could not verify chat removal. Check your history before trying again.");
   }
 
   async function more() {
     const root = panel();
     const rows = [...scan(root).values()];
-    const button = action(root, c.more, actionMatcher(c.moreLabels));
+    const button = action(root, c.more, moreCommand);
     if (button) press(button);
     else rows.at(-1)?.thread.scrollIntoView({ block: "end", behavior: "instant" });
     await sleep(c.ms.load);
@@ -529,7 +740,7 @@
   let batch = null;
   let serial = 0;
 
-  const debug = globalThis.createAimDebug({ c, visible, threadId, readThread });
+  const debug = globalThis.createAimDebug({ c, visible, threadId, readThread, norm });
 
   function record(step) {
     last.steps.push(step);
@@ -717,18 +928,19 @@
     // Export checks each row when it opens, so one missing chat does not cancel the rest.
     const available = history && new Map(history.map(entry => [entry.id, entry]));
     const seen = new Set();
-    return threads.map(({ id, title, pinned }) => {
+    return threads.map(entry => {
+      const { id, pinned } = entry;
       if (!id || seen.has(id)) fail(changed);
-      if (available) checkEntry(available, { id, title, pinned });
+      if (available) checkEntry(available, { id, pinned });
       seen.add(id);
-      return { id, title, pinned };
+      return available ? { id, pinned } : { id, title: entry.title, pinned };
     });
   }
 
   function startBatch(message) {
     if (!isAimURL(location.href) || document.hidden) fail("Switch to the Google AI Mode tab.");
     const kind = message.op === "start" ? "delete" : message.op;
-    const history = kind === "delete" ? snapshot() : null;
+    const history = kind === "delete" ? deleteSnapshot() : null;
     const items = kind === "load" ? [] : selection(message.threads, history);
     const activeId = kind === "delete" ? activeChatId() : null;
     if (kind === "delete" && message.activeId !== undefined && message.activeId !== activeId) fail(changed);
@@ -789,7 +1001,7 @@
         await wait(findPanel, c.ms.sidebar, "Google did not show the AI Mode history panel.", mismatch);
         await wait(() => {
           const root = findPanel();
-          if (root) return all(root, c.thread).some(thread => visible(thread) && readThread(thread));
+          if (root) return all(root, c.thread).some(thread => visible(thread) && threadId(thread));
         }, c.ms.panel);
       }
       const root = panel();

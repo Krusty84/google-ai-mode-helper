@@ -60,7 +60,13 @@ function renderFavorites() {
   }
 }
 
+function updateMenuTest() {
+  $("testMenu").hidden = mode !== "select" || !$("debug").checked;
+  $("testMenu").disabled = $("debug").disabled || selected.size !== 1;
+}
+
 function counters() {
+  updateMenuTest();
   const matches = filtered();
   const plain = matches.filter(t => !t.pinned);
   const count = plain.filter(t => selected.has(t.id)).length;
@@ -93,7 +99,7 @@ function render() {
   $("confirm").textContent = "Delete permanently (" + queue.length + ")";
   const list = $("list");
   list.replaceChildren();
-  if (!select && !review) return;
+  if (!select && !review) return updateMenuTest();
   const shown = review ? queue : filtered();
   for (const thread of shown) {
     const label = document.createElement("label");
@@ -102,7 +108,7 @@ function render() {
     box.checked = selected.has(thread.id);
     box.disabled = review;
     const title = document.createElement("span");
-    title.textContent = thread.title;
+    title.textContent = thread.title || "Untitled chat";
     title.title = thread.title;
     title.dir = "auto";
     label.append(box, title);
@@ -148,10 +154,36 @@ async function request(op, data = {}) {
   return response;
 }
 
-// Debug controls never open a menu or change a batch.
+function closeLog() {
+  $("debugReport").hidden = true;
+  $("debugJSON").value = "";
+  $("debugSummary").textContent = "";
+  $("downloadDebug").removeAttribute("href");
+  $("copyState").textContent = "";
+}
+
+// Fetch before the separate Copy click so WebKit still has a user gesture.
+$("copyDebug").onclick = async () => {
+  const field = $("debugJSON");
+  const text = field.value;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (field.value === text) $("copyState").textContent = "Copied.";
+  } catch {
+    if (field.value !== text) return;
+    field.focus();
+    field.select();
+    $("copyState").textContent = "Use Copy on the selected text.";
+  }
+};
+$("closeDebug").onclick = closeLog;
+
 async function debugControl(action) {
   const box = $("debug"), save = $("saveDebug"), clear = $("clearDebug");
   box.disabled = save.disabled = clear.disabled = true;
+  updateMenuTest();
+  if (action !== "status") closeLog();
   try {
     const state = await request("debug", { action });
     $("debugTools").hidden = false;
@@ -159,15 +191,27 @@ async function debugControl(action) {
     box.disabled = state.captured;
     save.disabled = clear.disabled = !state.count;
     $("debugState").textContent = state.captured ? "Captured" : state.active ? "Recording" : state.count ? "Paused" : "";
-    if (action !== "save") return;
-    const link = document.createElement("a");
-    const log = { ...state.log, version: browser.runtime.getManifest().version };
-    link.download = "google-ai-mode-debug.json";
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(log, null, 2)], { type: "application/json" }));
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    if (action === "status" && state.captured && !$("debugReport").hidden) return debugControl("save");
+    if (action !== "save" || !state.count) return;
+    const text = JSON.stringify({ ...state.log, version: browser.runtime.getManifest().version }, null, 2);
+    // Keep a short failure code readable even without clipboard or downloads.
+    const events = state.log.events;
+    const failure = events.at(-1);
+    if (failure?.event === "failure") {
+      const parts = [failure.step, failure.reason];
+      if (failure.reason === "command-not-recognized") {
+        const items = events.findLast(e => e.event === "candidates");
+        if (items) parts.push(items.owner, items.flags.some(item => item.marked) ? "marker found" : "no marker");
+      }
+      $("debugSummary").textContent = parts.filter(Boolean).join(" · ");
+    }
+    $("debugJSON").value = text;
+    $("debugReport").hidden = false;
+    $("downloadDebug").href = "data:application/json;charset=utf-8," + encodeURIComponent(text);
   } catch {
     $("debugState").textContent = "Unavailable";
+  } finally {
+    updateMenuTest();
   }
 }
 
@@ -225,7 +269,7 @@ async function monitor(job) {
 
 function showPageWarning(job) {
   menuReady = false;
-  if (job?.kind === "delete" && job.done) return status(resultText(job), true);
+  if (job?.kind === "delete" && (job.done || job.error)) return status(resultText(job), true);
   let result = "";
   if (job?.kind === "export" && !job.error) result = resultText(job) + " ";
   status(result + AIM_CONFIG.pageChanged, true);
@@ -263,7 +307,7 @@ function update(next, keepSelection = false) {
   const old = new Map(rows.map(t => [t.id, t]));
   const keep = keepSelection ? next.filter(t => {
     const prior = old.get(t.id);
-    return selected.has(t.id) && prior?.title === t.title && prior.pinned === t.pinned;
+    return selected.has(t.id) && prior?.pinned === t.pinned;
   }) : [];
   rows = next;
   selected.clear();
@@ -271,14 +315,35 @@ function update(next, keepSelection = false) {
   lastId = undefined;
 }
 
+const deleteTarget = ({ id, pinned }) => ({ id, pinned });
+
 async function checkMenu(thread) {
   menuReady = false;
   mode = "preview";
   render();
-  const result = await request("preview", { thread });
+  const result = await request("preview", { thread: deleteTarget(thread) });
   if (!result.menuReady) throw new Error(result.error || "Could not check the menu.");
   menuReady = true;
 }
+
+$("testMenu").onclick = async () => {
+  if (mode !== "select" || !$("debug").checked || $("debug").disabled || selected.size !== 1) return;
+  const thread = rows.find(t => selected.has(t.id));
+  if (!thread) return;
+  const readyBeforeTest = menuReady;
+  closeLog();
+  status("Checking the selected menu…");
+  try {
+    await checkMenu(thread);
+    menuReady = readyBeforeTest;
+    status("Menu checked. No delete command sent.");
+  } catch (error) {
+    status(error.message, true);
+  } finally {
+    finishMonitoring();
+    await debugControl("status");
+  }
+};
 
 async function refresh(opening) {
   mode = "scan";
@@ -340,7 +405,7 @@ async function start(kind) {
       await browser.scripting.executeScript({ target: { tabId }, files });
     }
     const { batch } = deleting
-      ? await request("start", { threads: queue, activeId })
+      ? await request("start", { threads: queue.map(deleteTarget), activeId })
       : await request(kind, { threads: queue });
     if (!batch) throw new Error("Could not start the queue.");
     displayScan(await monitor(batch));
