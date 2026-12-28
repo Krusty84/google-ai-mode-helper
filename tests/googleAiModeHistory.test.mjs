@@ -838,6 +838,54 @@ test("Export waits for a new answer if Google copies the old turn before the nex
   assert.doesNotMatch(md, /Answer old/);
 });
 
+for (const copy of [false, true]) test("Export waits through an early session ID change, copy=" + copy, async () => {
+  const opts = { open(main, id) {
+    if (copy) main.innerHTML = main.innerHTML;
+    main.firstElementChild.setAttribute("data-session-thread-id", id);
+    main.querySelector("button").textContent = "Copied";
+    if (!copy) main.querySelector('[role="heading"]').textContent = "Question " + id;
+    setTimeout(() => {
+      main.querySelector('[role="heading"]').textContent = "Question " + id;
+      main.querySelector('[data-xid="VpUvz"]').textContent = "Answer " + id;
+    }, 45);
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.main.innerHTML = turn("old");
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  const md = await f.downloads[0].blob.text();
+  assert.match(md, /Question a.*Answer a/s);
+  assert.doesNotMatch(md, /old/);
+});
+
+test("Export skips unchanged content under a new ID and continues with the next chat", async () => {
+  const opts = { open(main, id) {
+    if (id === "a") main.firstElementChild.setAttribute("data-session-thread-id", id);
+    else main.innerHTML = turn(id);
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.main.innerHTML = turn("old");
+  f.choose(0);
+  f.choose(2);
+  await f.get("export").onclick();
+  assert.match(f.get("status").textContent, /1 of 2.*previous answer/is);
+  const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer());
+  assert.equal(Object.keys(zip.files).length, 1);
+  assert.match(await Object.values(zip.files)[0].async("string"), /Answer c/);
+  assert.doesNotMatch(JSON.stringify(await f.call("report")), /Question old|Answer old/);
+});
+
+test("Export allows a rebuilt turn with a different prompt and the same short answer", async () => {
+  const opts = { open(main, id) { main.innerHTML = turn(id, "Yes"); } };
+  const f = await popup(opts, exportFixture(opts));
+  f.main.innerHTML = turn("old", "Yes");
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  assert.match(await f.downloads[0].blob.text(), /Question a.*Yes/s);
+});
+
 test("Export skips a different session above the chat container even when the sidebar and URL agree", async () => {
   const f = await popup({}, exportFixture());
   f.list.querySelector("a").setAttribute("aria-current", "page");
@@ -2153,6 +2201,63 @@ test("A previous deletion is no longer counted if its row returns after the open
   assert.match(job.error, /reappeared/);
 });
 
+test("A rollback after the usual settling interval stops the final removal", async () => {
+  const f = fixture({ onRemoved({ list, id }) {
+    setTimeout(() => list.insertAdjacentHTML("beforeend", row(id)), 36);
+  } });
+  f.context.AIM_CONFIG.ms.settle = 25;
+  await f.call("start", [(await f.call("scan")).rows[0]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 0);
+  assert.match(job.error, /reappeared/);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
+});
+
+for (const op of ["report", "scan"]) test("A late rollback corrects the count once on " + op, async () => {
+  const f = fixture();
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[0], rows[2]]);
+  assert.equal((await waitForJob(f)).done, 2);
+  f.list.insertAdjacentHTML("beforeend", row("c"));
+  for (const request of [op, "scan", "report"]) {
+    const { batch, report } = await f.call(request);
+    assert.equal(batch.done, 1);
+    assert.equal(batch.running, false);
+    assert.match(batch.error, /reappeared/);
+    assert.equal(report.state, "stopped");
+    assert.ok(!("completed" in batch));
+  }
+  f.list.insertAdjacentHTML("beforeend", row("a"));
+  assert.equal((await f.call("report")).batch.done, 0);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a", "menu:c", "item:c", "confirm:c"]);
+});
+
+test("The automatic preview on reopen keeps the last deletion available for a later refresh", async () => {
+  const f = fixture();
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[2]]);
+  assert.equal((await waitForJob(f)).done, 1);
+  const reopened = await popup({}, f);
+  assert.equal(reopened.get("status").textContent, "Removed 1 chat");
+  f.list.insertAdjacentHTML("beforeend", row("c"));
+  await reopened.get("refresh").onclick();
+  assert.match(reopened.get("status").textContent, /reappeared/);
+  assert.equal((await f.call("report")).batch.done, 0);
+  assert.equal(f.log.filter(e => e.startsWith("confirm:")).length, 1);
+});
+
+test("A restored chat blocks the next delete command while its menu opens", async () => {
+  const f = fixture({ onOpen({ node }) {
+    if (node.querySelector('[data-thread-id="c"]')) f.list.insertAdjacentHTML("beforeend", row("a"));
+  } });
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[0], rows[2]]);
+  const job = await waitForJob(f);
+  assert.match(job.error, /reappeared/);
+  assert.equal(job.done, 0);
+  assert.deepEqual(f.log.filter(e => /item:|confirm:/.test(e)), ["item:a", "confirm:a"]);
+});
+
 test("Navigation after deleting the open chat leaves only its result unconfirmed", async () => {
   const f = fixture({ onRemoved({ id, document }) {
     if (id === "b") document.defaultView.dispatchEvent(new document.defaultView.Event("pagehide"));
@@ -3002,7 +3107,7 @@ test("An aria-label alone cannot approve an unidentified confirmation", async ()
 
 // The Safari trace has a new menu for each row and one reusable dialog.
 // Both move to the document body. The dialog's owner is in the panel.
-function sharedConfirmation(change = () => {}) {
+function sharedConfirmation(change = () => {}, prepare) {
   const f = fixture({ unlinked: true, noOwner: true, onOpen({ node, menu }) {
     const host = node.querySelector('[id^="actions-button-"]');
     const id = node.querySelector("a").getAttribute("data-thread-id");
@@ -3047,6 +3152,7 @@ function sharedConfirmation(change = () => {}) {
   dialog.setAttribute("jsowner", area.id);
   dialog.setAttribute("aria-labelledby", "internal-heading");
   dialog.innerHTML = '<button>Cancel</button><span id="internal-heading"></span><button>Delete</button>';
+  prepare?.({ f, dialog });
   f.context.AIM_CONFIG.ms.dialog = 90;
   return f;
 }
@@ -3097,6 +3203,29 @@ for (const [name, change] of [
   assert.ok(job.error);
   assert.equal(job.done, 0);
   assert.deepEqual(f.log, ["menu:a", "item:a"]);
+});
+
+for (const throughPanel of [false, true]) test("Reject a hidden dialog from a foreign row, staged=" + throughPanel, async () => {
+  const f = sharedConfirmation((plan, { dialog }) => {
+    if (throughPanel) plan.origin.append(dialog);
+  }, ({ f, dialog }) => {
+    dialog.hidden = true;
+    const row = f.list.lastElementChild;
+    (throughPanel ? row : row.querySelector("div")).append(dialog);
+  });
+  await f.call("start", [(await f.call("scan")).rows[0]]);
+  const job = await waitForJob(f);
+  assert.match(job.error, /history changed/);
+  assert.equal(job.done, 0);
+  assert.deepEqual(f.log, ["menu:a", "item:a"]);
+});
+
+test("A new dialog may depart from the selected host", async () => {
+  const f = sharedConfirmation((plan, { host }) => { plan.origin = host; });
+  await f.call("start", [(await f.call("scan")).rows[0]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1, job.error);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
 });
 
 test("A previous menu return cannot authorize the next use of the same dialog", async () => {

@@ -13,6 +13,7 @@
   const norm = text => (text || "").normalize("NFC").replace(/[\u200b-\u200f\u2060\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   const fail = message => { throw new Error(message); };
   const changed = "The history changed. Refresh the list and check your selection.";
+  const restored = "The chat reappeared. Check your history.";
   class PageMismatch extends Error {}
   class MenuFailure extends Error {}
   const stopMenu = reason => { throw new MenuFailure(reason); };
@@ -135,8 +136,10 @@
     return rows;
   }
 
-  function selectedThread(root, id) {
-    return only(all(root, c.thread).filter(el => threadId(el) === id));
+  function selectedThread(root, id, job) {
+    const threads = all(root, c.thread);
+    if (job?.completed.size && checkReturns(job, threads)) fail(restored);
+    return only(threads.filter(el => threadId(el) === id));
   }
 
   function snapshot(root = panel()) {
@@ -265,10 +268,14 @@
     }).join(" · ");
   }
 
-  function checkOwner(element, thread) {
+  function otherOwner(element, thread) {
     const owner = element.closest(c.thread);
     const row = element.closest(c.row);
-    if ((owner && owner !== thread) || (row && !row.contains(thread) && row.querySelector(c.thread))) fail(changed);
+    return !!((owner && owner !== thread) || (row && !row.contains(thread) && row.querySelector(c.thread)));
+  }
+
+  function checkOwner(element, thread) {
+    if (otherOwner(element, thread)) fail(changed);
   }
 
   // Google can take a menu out of a row and reuse one confirmation dialog for
@@ -278,6 +285,18 @@
     const detached = fromRow && !panel.contains(menu);
     const hostId = host.id;
     const departures = new WeakSet();
+    const conflicts = new WeakSet();
+    const targetId = threadId(thread);
+    function foreignOrigin(el) {
+      const container = el.closest(c.actionHost);
+      const session = el.closest(c.session);
+      return otherOwner(el, thread) || (container && container !== host) ||
+        (session && panel.contains(session) && session.getAttribute(attr.session).trim() !== targetId);
+    }
+    // A hidden dialog can lose its entire parent chain in a single redraw.
+    for (const dialog of all(panel, c.dialog)) {
+      if (foreignOrigin(dialog)) conflicts.add(dialog);
+    }
     let returned = false, candidate, lastState;
     const owner = el => {
       const id = el.getAttribute("jsowner")?.trim();
@@ -296,19 +315,23 @@
     }
     function removals(records) {
       for (const change of records) {
+        // The dialog already lives in the portal when this callback runs.
+        // Keep evidence from its former parent, even across a neutral staging area.
+        if (!change.removedNodes.length) continue;
+        const conflict = conflicts.has(change.target) || foreignOrigin(change.target);
         for (const node of change.removedNodes) {
           if (node.nodeType !== 1) continue;
-          departures.add(node);
-          for (const dialog of all(node, c.dialog)) departures.add(dialog);
+          for (const el of [node, ...all(node, c.dialog)]) {
+            departures.add(el);
+            if (conflict || foreignOrigin(el)) conflicts.add(el);
+          }
         }
       }
     }
     const hostObserver = new window.MutationObserver(additions);
     const panelObserver = new window.MutationObserver(removals);
-    if (detached) {
-      hostObserver.observe(host, { childList: true, subtree: true });
-      panelObserver.observe(panel, { childList: true, subtree: true });
-    }
+    if (detached) hostObserver.observe(host, { childList: true, subtree: true });
+    panelObserver.observe(panel, { childList: true, subtree: true });
 
     function readyToConfirm(dialog) {
       if (candidate && candidate !== dialog) fail(changed);
@@ -331,9 +354,10 @@
         if ([attr.id, attr.session].some(k => el.hasAttribute(k) &&
             el.getAttribute(k).trim() !== threadId(thread))) fail(changed);
       }
+      removals(panelObserver.takeRecords());
+      if (conflicts.has(dialog)) fail(changed);
       if (!detached) return true;
       additions(hostObserver.takeRecords());
-      removals(panelObserver.takeRecords());
       const moved = departures.has(dialog);
       // A jsowner in the history identifies a panel, never a chat. Once
       // this flow is detected, missing evidence must not select a fallback.
@@ -693,7 +717,7 @@
       context();
       if (dialogs().length) fail("Close the Google dialog.");
       const root = findPanel();
-      const thread = root && selectedThread(root, expected.id);
+      const thread = root && selectedThread(root, expected.id, job);
       if (visible(thread)) {
         verify(thread);
         if (moves && !rowInView(thread)) {
@@ -773,7 +797,7 @@
     function check(overlay = false, host = null) {
       context();
       if (!root.isConnected || !root.matches(c.panel)) fail(changed);
-      const current = selectedThread(root, expected.id);
+      const current = selectedThread(root, expected.id, job);
       if (!current || threadScope(current) !== row || (current !== thread &&
           (thread.isConnected || !host?.isConnected || !row.contains(host)))) {
         stopMenu("The selected row changed. Check your history.");
@@ -801,7 +825,7 @@
       if (current !== root && (root.isConnected || (!active && !retained.length))) return false;
       const ids = new Set(all(current, c.thread).map(threadId));
       if (thread.isConnected || ids.has(expected.id)) {
-        if (sawRemoval) fail("The chat reappeared. Check your history.");
+        if (sawRemoval) fail(restored);
         return false;
       }
       if (!containsAll(ids, retained)) return false;
@@ -845,6 +869,9 @@
     report("Verify removal");
     // A redraw can interrupt the settling interval. Wait for a complete list again,
     // but never repeat a command or accept a restored target.
+    // The last removal has no subsequent command to catch a delayed rollback.
+    const final = !job || job.stopping || job.done + 1 === job.total;
+    const settle = final ? 2 * c.ms.settle : c.ms.settle;
     let stableSince;
     return wait(() => {
       if (!removed()) {
@@ -852,8 +879,8 @@
         return false;
       }
       stableSince ??= Date.now();
-      if (Date.now() - stableSince >= c.ms.settle) return deleteSnapshot(panel(), retained);
-    }, c.ms.removal + c.ms.settle, "Could not verify chat removal. Check your history before trying again.");
+      if (Date.now() - stableSince >= settle) return deleteSnapshot(panel(), retained);
+    }, c.ms.removal + settle, "Could not verify chat removal. Check your history before trying again.");
   }
 
   async function more() {
@@ -878,8 +905,30 @@
     debug.stage(step);
   }
 
+  // Remember IDs only in the current job. A rollback is counted once, even
+  // if several reports or scans observe the same restored row.
+  function reconcile(job, ids) {
+    const before = job.completed.size;
+    for (const id of ids) job.completed.delete(id);
+    job.done = job.completed.size;
+    return job.done < before;
+  }
+
+  function checkReturns(job, threads) {
+    // A modal can mask the panel while restored rows are already on screen.
+    const returned = threads.filter(el => job.completed.has(threadId(el)) && rendered(el));
+    return returned.length && reconcile(job, returned.map(threadId));
+  }
+
   function progress() {
     if (!batch) return null;
+    if (!batch.running && batch.completed?.size && isAimURL(location.href)) {
+      const panels = innermost(all(document, c.panel).filter(visible));
+      if (panels.length === 1 && checkReturns(batch, all(panels[0], c.thread))) {
+        batch.error ||= restored;
+        if (last && !last.preview) last.state = "stopped";
+      }
+    }
     const { id, kind, running, stopping, done, total, error, limited } = batch;
     const report = { id, kind, running, stopping, done, total, error, limited };
     if (kind === "export") report.skipped = batch.skipped;
@@ -954,7 +1003,7 @@
     }
 
     // The sidebar and URL can switch before Google replaces the old answer.
-    const previous = new Set();
+    let previous;
     const active = activeIds();
     if (!(active.size === 1 && active.has(expected.id)) && !current()) {
       if (dialogs().length) fail("Close the Google dialog.");
@@ -970,9 +1019,7 @@
           fail("The link does not open in this Google AI Mode tab.");
         }
       }
-      for (const el of all(document, c.answer).filter(shown)) {
-        if (el.textContent.trim()) previous.add(el.textContent);
-      }
+      previous = AIM_EXPORT.previousChat();
       press(entry.thread);
     }
     let text, since;
@@ -985,13 +1032,16 @@
       }
       const pending = root.matches(c.pending) || all(root, c.pending).some(el =>
         shown(el) && (el.closest(c.turn) || el.closest(c.answer) || el.querySelector(c.answer)));
-      if (pending || all(root, c.answer).some(el => shown(el) && previous.has(el.textContent) &&
-          el.closest(c.session)?.getAttribute(attr.session) !== expected.id)) {
-        reason = pending ? "The answer is still loading." : "The previous answer is still visible.";
+      if (pending) {
+        reason = "The answer is still loading.";
         text = null;
         return;
       }
-      const next = AIM_EXPORT.read(root, expected.title);
+      const next = AIM_EXPORT.read(root, expected.title, (node, question, answer) => {
+        if (!previous?.(node, question, answer, expected.id)) return false;
+        reason = "The previous answer is still visible.";
+        return true;
+      });
       if (next) reason = "The chat is still changing.";
       if (!next || next !== text) {
         if (!next) detail = "Incomplete conversation. Prompts " +
@@ -1022,24 +1072,20 @@
   }
 
   async function executeBatch(job, items, history) {
-    const completed = new Set();
     try {
       if (job.kind === "load") return await loadHistory(job);
       if (job.kind === "export") return await exportChats(job, items);
       if (job.kind !== "delete") fail("Unknown command.");
+      job.completed = new Set();
       for (const thread of items) {
         if (job.stopping) break;
         if (job.invalidated || job.href !== location.href) fail(changed);
         last = { preview: false, steps: [], state: "running" };
         const rows = await processThread(thread, false, record, job, history);
-        const returned = rows.filter(t => completed.has(t.id));
-        if (returned.length) {
-          job.done -= returned.length;
-          fail("The chat reappeared. Check your history.");
-        }
+        if (job.completed.size && reconcile(job, rows.map(row => row.id))) fail(restored);
         if (thread.id === job.activeId && rows.length !== history.length - 1) fail(changed);
         history = rows;
-        completed.add(thread.id);
+        job.completed.add(thread.id);
         job.done++;
         debug.finish();
         last.state = "done";
@@ -1116,7 +1162,8 @@
     busy = true;
     const operation = message.op === "delete" || message.op === "preview";
     if (operation) {
-      if (message.op !== "preview" || batch?.kind !== "export") batch = null;
+      // An automatic menu check on popup reopen must not discard rollback checks.
+      if (message.op !== "preview" || (batch?.kind !== "export" && !batch?.completed?.size)) batch = null;
       last = { preview: message.op === "preview", steps: [], state: "running" };
     }
     try {

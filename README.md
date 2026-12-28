@@ -84,6 +84,8 @@ Open the Markdown file and check both files in the ZIP archive. On iPad, test to
 
 For one selected chat, the browser downloads a `.md` file. For multiple selections, it downloads a ZIP file with one Markdown file per successful chat.
 If the extension cannot identify the questions and answers, it skips that chat, shows an error, and continues the export.
+When switching chats, Google can change the session ID before it replaces the messages.
+The extension waits for the previous answer to change. It can skip a chat if the same question and answer appear in both chats.
 
 ### Delete selected chats
 
@@ -121,7 +123,12 @@ the extension detects this panel flow, it watches for the same menu to return to
 container and the dialog to move out of the history panel. It waits for focus inside the dialog and
 for the panel to become hidden or inert. It rechecks these conditions before clicking.
 These checks cannot establish which chat Google has assigned to a dialog without a chat ID.
-Other layouts retain the existing confirmation checks.
+If a dialog came from another chat's row or action container, the extension stops before confirmation.
+A move through a shared container does not clear this conflict.
+
+The last deletion gets an extra settling interval. If a removed row returns, the extension stops the queue
+and corrects the count. Use **Refresh list** to check for a later return while the same deletion is still the
+last operation in this tab. The check uses the history on the page. It cannot verify Google's server state.
 
 **Select all** selects only unpinned chats that match the filter. Select pinned chats individually.
 Clear the **Select all** checkbox to remove all selections, including pinned and hidden chats. The filter stays in the field.

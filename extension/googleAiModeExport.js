@@ -129,28 +129,54 @@
     return false;
   }
 
-  function read(root, title) {
-    const turns = [];
-    let turn;
+  function* messages(root) {
     const selector = [c.prompt, c.answer, c.sources].join(", ");
     for (const node of root.querySelectorAll(selector)) {
       if (node.closest(c.panel) || node.parentElement.closest(selector)) continue;
-      if (node.matches(c.sources)) {
-        if (turn) references(node, turn.sources);
-        continue;
-      }
-      if (!shown(node)) continue;
-      if (node.matches(c.prompt)) {
+      if (node.matches(c.sources)) yield { node };
+      else if (!shown(node)) continue;
+      else if (node.matches(c.prompt)) {
         const prompt = node.querySelector(c.promptText) || node;
-        turn = { root: node.closest(c.turn), question: clean(children(prompt)), answer: [], sources: new Map() };
+        yield { node, question: clean(children(prompt)) };
+      } else yield { node, answer: clean(children(node)) };
+    }
+  }
+
+  // Session attributes may switch on the old DOM. Compare the same message
+  // content we export, ignoring controls and source labels. Keep it local to this switch.
+  function previousChat() {
+    const nodes = new WeakMap(), questions = new Map();
+    let prompt;
+    for (const { node, question, answer } of messages(document)) {
+      if (question !== undefined) prompt = question;
+      if (!answer) continue;
+      nodes.set(node, answer);
+      if (!questions.has(answer)) questions.set(answer, new Set());
+      questions.get(answer).add(prompt);
+    }
+    return (node, question, answer, id) => {
+      const prior = questions.get(answer);
+      if (!prior) return false;
+      // A rebuilt turn may legitimately repeat a short answer to a different question.
+      return nodes.get(node) === answer || prior.has(question) || prior.has(undefined) ||
+        node.closest(c.session)?.getAttribute(c.attributes.session) !== id;
+    };
+  }
+
+  function read(root, title, stale) {
+    const turns = [];
+    let turn;
+    for (const { node, question, answer } of messages(root)) {
+      if (question !== undefined) {
+        turn = { root: node.closest(c.turn), question, answer: [], sources: new Map() };
         turns.push(turn);
-      } else {
+      } else if (answer !== undefined) {
         if (!turn || turn.root !== node.closest(c.turn)) return;
-        const answer = clean(children(node));
+        if (stale?.(node, turn.question, answer)) return;
         if (answer) turn.answer.push(answer);
         for (const source of node.querySelectorAll(c.sources)) references(source, turn.sources);
         citations(node, turn.sources);
-      }
+      } else if (turn) references(node, turn.sources);
     }
     if (!turns.length || turns.some(t => !t.question || !t.answer.length)) return;
     const parts = ["# " + escape(title.replace(/\s+/g, " "))];
@@ -184,5 +210,5 @@
     return (number ? number + " - " : /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(base) ? "_" : "") + base + ".md";
   }
 
-  globalThis.AIM_EXPORT = { shown, read, filename, download };
+  globalThis.AIM_EXPORT = { shown, previousChat, read, filename, download };
 })();
