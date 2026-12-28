@@ -91,6 +91,10 @@ If the extension cannot identify the questions and answers, it skips that chat, 
    If you select the open chat, the extension puts it last in the list and deletes it last.
 2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
 
+Leave the Google page alone while deletion runs. Clicking, tapping, using the mouse wheel or pressing a key
+on that page stops further automatic clicks. The page still receives your input. A deletion already sent
+can finish. If a dialog remains open, cancel it and check the history before starting again.
+
 Each time you open the popup, the extension checks the page and the history panel.
 It opens the first chat menu and checks it without selecting a command.
 For each deletion the extension finds a unique `data-thread-id` and the matching `actions-button-<thread ID>`.
@@ -101,6 +105,7 @@ A missing, changed or duplicated title does not affect deletion. The list, searc
 Google can move a menu outside the history panel. The extension follows an explicit ID reference or the same menu
 node moved from the selected row. For an unlinked popup it can also verify that only the selected chat's
 menu button or its container entered the expanded state and only one new menu appeared.
+Expansion alone cannot identify a menu that was already present but hidden.
 If ownership is uncertain, it stops before sending the command.
 If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
 If the extension cannot identify a page element, it asks you to check for updates. For details, open the developer console for the Google tab.
@@ -110,6 +115,13 @@ After you confirm deletion, the extension checks the command again for each sele
 When scrolling moves a chat out of view, it can position the row again before opening its menu.
 It waits for the menu to settle. It never repeats a delete or confirmation click.
 If the command fails this check, the queue stops. The extension closes the menu only if it can still verify the menu and its owner.
+
+Google can reuse one confirmation dialog across chats. When a menu moves out of the selected row and
+the extension detects this panel flow, it watches for the same menu to return to the original action
+container and the dialog to move out of the history panel. It waits for focus inside the dialog and
+for the panel to become hidden or inert. It rechecks these conditions before clicking.
+These checks cannot establish which chat Google has assigned to a dialog without a chat ID.
+Other layouts retain the existing confirmation checks.
 
 **Select all** selects only unpinned chats that match the filter. Select pinned chats individually.
 Clear the **Select all** checkbox to remove all selections, including pinned and hidden chats. The filter stays in the field.
@@ -131,6 +143,9 @@ If Google replaces rows while you load more chats, check the list again.
 
 The log records how the extension verified the menu owner. `owner-unverified` means it could not connect
 the menu to the selected chat. `owner-changed` means the connection changed during the check.
+For a shared dialog, `menu-return-missing`, `dialog-origin-missing`, `dialog-focus-missing` and
+`panel-still-active` record what the extension is waiting for. `panel-dialog-ready` means the checks passed.
+The `page-input` code indicates an interruption on the Google page.
 Title and `aria-label` comparisons are diagnostic only. For example, `row-prefix` means the row has only
 the beginning of the menu title. This does not stop the queue.
 

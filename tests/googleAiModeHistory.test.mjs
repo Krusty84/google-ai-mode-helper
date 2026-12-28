@@ -838,6 +838,21 @@ test("Export waits for a new answer if Google copies the old turn before the nex
   assert.doesNotMatch(md, /Answer old/);
 });
 
+test("Export skips a different session above the chat container even when the sidebar and URL agree", async () => {
+  const f = await popup({}, exportFixture());
+  f.list.querySelector("a").setAttribute("aria-current", "page");
+  f.location.href = url + "&mtid=a";
+  const wrapper = f.document.createElement("div");
+  wrapper.setAttribute("data-session-thread-id", "b");
+  f.main.replaceWith(wrapper);
+  wrapper.append(f.main);
+  f.main.innerHTML = turn("b").replace('data-session-thread-id="b"', "");
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 0);
+  assert.match(f.get("status").textContent, /Exported 0 of 1.*ID mismatch/s);
+});
+
 test("Export reads citation records from the matching turn outside the answer", async () => {
   const f = await popup({}, exportFixture());
   f.main.innerHTML = turn("a", '<p>One</p><button data-icl-uuid="x">Source</button>')
@@ -2983,4 +2998,173 @@ test("An aria-label alone cannot approve an unidentified confirmation", async ()
   } });
   assert.ok((await f.call("delete", { id: "a", pinned: false })).error);
   assert.deepEqual(f.log, ["menu:a", "item:a"]);
+});
+
+// The Safari trace has a new menu for each row and one reusable dialog.
+// Both move to the document body. The dialog's owner is in the panel.
+function sharedConfirmation(change = () => {}) {
+  const f = fixture({ unlinked: true, noOwner: true, onOpen({ node, menu }) {
+    const host = node.querySelector('[id^="actions-button-"]');
+    const id = node.querySelector("a").getAttribute("data-thread-id");
+    menu.setAttribute("jsowner", area.id);
+    menu.lastElementChild.removeAttribute("aria-label");
+    host.append(menu);
+    f.document.body.append(menu);
+    queueMicrotask(() => {
+      menu.lastElementChild.onclick = () => {
+        f.log.push("item:" + id);
+        const plan = { back: host, origin: area, focus: true, mask: true };
+        change(plan, { f, host, menu, panel, dialog });
+        plan.back.append(menu);
+        menu.remove();
+        if (plan.origin && !dialog.isConnected) plan.origin.append(dialog);
+        f.document.body.append(dialog);
+        dialog.hidden = false;
+        dialog.lastElementChild.onclick = () => {
+          f.log.push("confirm:" + id);
+          dialog.hidden = true;
+          area.append(dialog);
+          f.document.activeElement = null;
+          panel.removeAttribute("aria-hidden");
+          node.remove();
+        };
+        function settle() {
+          if (plan.focus) f.document.activeElement = dialog.firstElementChild;
+          if (plan.mask) panel.setAttribute("aria-hidden", "true");
+          plan.afterReady?.();
+        }
+        if (plan.delay) setTimeout(settle, plan.delay);
+        else settle();
+      };
+    });
+  } });
+  const panel = f.list.parentElement;
+  const area = f.document.createElement("div");
+  area.id = "PRIVATE-panel";
+  panel.append(area);
+  const dialog = f.document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("jsowner", area.id);
+  dialog.setAttribute("aria-labelledby", "internal-heading");
+  dialog.innerHTML = '<button>Cancel</button><span id="internal-heading"></span><button>Delete</button>';
+  f.context.AIM_CONFIG.ms.dialog = 90;
+  return f;
+}
+
+test("Wait for the shared dialog to receive focus and the panel to hide on each activation", async () => {
+  const f = sharedConfirmation(plan => { plan.delay = 12; });
+  await debugRequest(f, "enable");
+  const { rows } = await f.call("scan");
+  await f.call("start", [rows[2], rows[0]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 2, job.error);
+  assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c", "menu:a", "item:a", "confirm:a"]);
+  const { log } = await debugRequest(f, "save");
+  assert.equal(log.events.filter(e => e.event === "panel-dialog-ready").length, 2);
+  assert.doesNotMatch(JSON.stringify(log), /PRIVATE-panel|internal-heading/);
+});
+
+for (const [name, change] of [
+  ["return to a different host", (plan, { f }) => { plan.back = f.list.lastElementChild.querySelector("div"); }],
+  ["a clone returning to the correct host", (plan, { host, menu, f }) => {
+    host.append(menu.cloneNode(true));
+    plan.back = f.document.body;
+  }],
+  ["no departure from the panel", plan => { plan.origin = null; }],
+  ["no focus", plan => { plan.focus = false; }],
+  ["an active background", plan => { plan.mask = false; }],
+  ["another owner", (plan, { dialog }) => dialog.setAttribute("jsowner", "actions-button-b")],
+  ["a heading reference to another row", (plan, { dialog }) => dialog.setAttribute("aria-labelledby", "actions-button-c")],
+  ["a conflicting session ID", (plan, { dialog }) => dialog.setAttribute("data-session-thread-id", "b")],
+  ["an unrelated thread in the dialog", (plan, { dialog }) => {
+    dialog.querySelector("span").setAttribute("data-thread-id", "b");
+  }],
+  ["focus loss before confirmation", (plan, { f }) => {
+    plan.afterReady = () => setTimeout(() => { f.document.activeElement = null; }, 5);
+  }],
+  ["a new dialog around the same button", (plan, { dialog }) => {
+    plan.afterReady = () => setTimeout(() => {
+      const replacement = dialog.cloneNode(false);
+      replacement.append(...dialog.children);
+      dialog.replaceWith(replacement);
+    }, 5);
+  }]
+]) test("Stop a shared confirmation after " + name, async () => {
+  const f = sharedConfirmation(change);
+  f.context.AIM_CONFIG.ms.confirmReady = 18;
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.ok(job.error);
+  assert.equal(job.done, 0);
+  assert.deepEqual(f.log, ["menu:a", "item:a"]);
+});
+
+test("A previous menu return cannot authorize the next use of the same dialog", async () => {
+  const f = sharedConfirmation((plan, { f, host }) => {
+    if (host.id === "actions-button-c") plan.back = f.document.body;
+  });
+  const { rows } = await f.call("scan");
+  await debugRequest(f, "enable");
+  await f.call("start", [rows[0], rows[2]]);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1);
+  assert.match(job.error, /Could not verify the history confirmation/);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a", "menu:c", "item:c"]);
+  const { log } = await debugRequest(f, "save");
+  assert.ok(log.events.some(e => e.event === "menu-return-missing" && e.ordinal === 2));
+  assert.equal(log.events.at(-1).reason, "confirmation-unverified");
+});
+
+function pageInput(document, type, trusted = true) {
+  const event = new document.defaultView.Event(type);
+  Object.defineProperty(event, "isTrusted", { value: trusted });
+  document.defaultView.dispatchEvent(event);
+}
+
+for (const type of ["pointerdown", "keydown", "touchstart", "wheel", "click"]) {
+  test("Trusted " + type + " cancels a pending confirmation and stops the batch", async () => {
+    const f = fixture({ onDialog({ document }) {
+      setTimeout(() => pageInput(document, type), 3);
+    } });
+    f.context.AIM_CONFIG.ms.confirmReady = 15;
+    await f.call("start", (await f.call("scan")).rows);
+    const job = await waitForJob(f);
+    assert.match(job.error, /Page interaction/);
+    assert.deepEqual(f.log, ["menu:a", "item:a"]);
+  });
+}
+
+test("A trusted click while opening a menu prevents the command and automatic cleanup", async () => {
+  const f = fixture({ onOpen({ document }) { pageInput(document, "click"); } });
+  const result = await f.call("delete", (await f.call("scan")).rows[0]);
+  assert.match(result.error, /Page interaction/);
+  assert.deepEqual(f.log, ["menu:a"]);
+});
+
+test("Synthetic events are ignored and physical input after confirmation stops only the next chat", async () => {
+  const f = fixture({
+    onDialog({ document }) { pageInput(document, "click", false); },
+    onRemoved({ document }) { pageInput(document, "pointerdown"); }
+  });
+  await f.call("start", (await f.call("scan")).rows);
+  const job = await waitForJob(f);
+  assert.equal(job.done, 1, job.error);
+  assert.ok(job.stopping);
+  assert.match(job.error, /Page interaction/);
+  assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
+});
+
+test("Expansion alone cannot authorize a pre-existing hidden menu", async () => {
+  const f = fixture({ unlinked: true, onOpen({ menu }) {
+    menu.remove();
+    stale.hidden = false;
+  } });
+  const stale = f.document.createElement("div");
+  stale.setAttribute("role", "menu");
+  stale.innerHTML = '<button role="menuitem" data-id="deleteButton">Delete</button>';
+  stale.hidden = true;
+  stale.firstElementChild.onclick = () => f.log.push("wrong");
+  f.document.body.append(stale);
+  assert.ok((await f.call("delete", { id: "c", pinned: false })).error);
+  assert.deepEqual(f.log, ["menu:c"]);
 });

@@ -53,6 +53,8 @@ globalThis.createAimDebug = ({ c, visible, threadId, readThread, norm }) => {
     ["Could not identify the delete command", "command-not-recognized"],
     ["Google did not open a menu", "menu-timeout"],
     ["Google did not open a dialog", "dialog-timeout"],
+    ["Could not verify the history confirmation", "confirmation-unverified"],
+    ["Page interaction stopped deletion", "page-input"],
     ["The dialog is open", "confirmation-unavailable"],
     ["The menu stayed open", "command-no-response"],
     ["The menu was replaced", "menu-replaced"],

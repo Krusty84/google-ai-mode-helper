@@ -271,6 +271,94 @@
     if ((owner && owner !== thread) || (row && !row.contains(thread) && row.querySelector(c.thread))) fail(changed);
   }
 
+  // Google can take a menu out of a row and reuse one confirmation dialog for
+  // every chat. Collect evidence for this command only, before its click.
+  function watchConfirmation(thread, host, menu, fromRow) {
+    const panel = thread.closest(c.panel);
+    const detached = fromRow && !panel.contains(menu);
+    const hostId = host.id;
+    const departures = new WeakSet();
+    let returned = false, candidate, lastState;
+    const owner = el => {
+      const id = el.getAttribute("jsowner")?.trim();
+      return id ? document.getElementById(id) : null;
+    };
+    let shared = detached && panel.contains(owner(menu));
+
+    // Observe the exact host separately. A synchronous round trip through
+    // the host may be over by the time the mutation callback runs.
+    function additions(records) {
+      for (const change of records) {
+        for (const node of change.addedNodes) {
+          if (node === menu || node.contains(menu)) returned = true;
+        }
+      }
+    }
+    function removals(records) {
+      for (const change of records) {
+        for (const node of change.removedNodes) {
+          if (node.nodeType !== 1) continue;
+          departures.add(node);
+          for (const dialog of all(node, c.dialog)) departures.add(dialog);
+        }
+      }
+    }
+    const hostObserver = new window.MutationObserver(additions);
+    const panelObserver = new window.MutationObserver(removals);
+    if (detached) {
+      hostObserver.observe(host, { childList: true, subtree: true });
+      panelObserver.observe(panel, { childList: true, subtree: true });
+    }
+
+    function readyToConfirm(dialog) {
+      if (candidate && candidate !== dialog) fail(changed);
+      candidate = dialog;
+      if (!panel.contains(host) || host.id !== hostId) fail(changed);
+      checkOwner(host, thread);
+      const ref = owner(dialog);
+      // Only follow ID references. The heading usually belongs to the dialog
+      // itself. Neither its presence nor its contents authorize a click.
+      const ids = dialog.getAttribute("aria-labelledby")?.trim().split(/\s+/) || [];
+      for (const el of [dialog, ref, ...ids.filter(Boolean).map(id => document.getElementById(id))]) {
+        if (!el) continue;
+        checkOwner(el, thread);
+        const container = el.closest(c.actionHost);
+        if (container && container !== host) fail(changed);
+        const otherPanel = el.closest(c.panel);
+        if (otherPanel && otherPanel !== panel && !otherPanel.contains(panel)) fail(changed);
+      }
+      for (const el of [dialog, ...all(dialog, c.thread + ", " + c.session)]) {
+        if ([attr.id, attr.session].some(k => el.hasAttribute(k) &&
+            el.getAttribute(k).trim() !== threadId(thread))) fail(changed);
+      }
+      if (!detached) return true;
+      additions(hostObserver.takeRecords());
+      removals(panelObserver.takeRecords());
+      const moved = departures.has(dialog);
+      // A jsowner in the history identifies a panel, never a chat. Once
+      // this flow is detected, missing evidence must not select a fallback.
+      shared ||= returned || moved || panel.contains(ref);
+      if (!shared) return true;
+      if (ref && !panel.contains(ref)) fail(changed);
+      const state = !returned ? "menu-return-missing" :
+        visible(menu) ? "menu-still-visible" :
+        !moved ? "dialog-origin-missing" :
+        !dialog.contains(document.activeElement) ? "dialog-focus-missing" :
+        !panel.closest(c.hidden + ", [inert]") ? "panel-still-active" : "panel-dialog-ready";
+      if (state !== lastState) debug.mark(state);
+      lastState = state;
+      return state === "panel-dialog-ready";
+    }
+
+    return {
+      readyToConfirm,
+      stop() {
+        hostObserver.disconnect();
+        panelObserver.disconnect();
+      }
+    };
+  }
+
   function menuButton(thread) {
     const id = c.actionPrefix + threadId(thread);
     const host = only(all(document, c.actionHost).filter(el => el.id === id));
@@ -347,7 +435,8 @@
     if (expanded()) fail("Close the open menu first.");
     if (menuId && visible(document.getElementById(menuId))) fail("Close the open menu first.");
     const menuParts = c.menu + ", " + c.directItem;
-    const previous = new Set(all(document, menuParts).filter(visible));
+    const existing = all(document, menuParts);
+    const previous = new Set(existing.filter(visible));
     const fresh = el => !previous.has(el) && visible(el);
     report("Chat menu");
     const scope = threadScope(thread);
@@ -410,7 +499,8 @@
       const local = container === host || scope.contains(menu);
       const kind = menuId ? "linked" : labelled ? "labelled-by" :
         local || origin.saw(menu) ? "in-row" : expanded() ? "expanded" : null;
-      if (!kind || (ownerKind && ownerKind !== kind)) {
+      // Expansion alone cannot bind a previously hidden, unrelated menu.
+      if ((kind === "expanded" && existing.includes(menu)) || !kind || (ownerKind && ownerKind !== kind)) {
         if (openedMenu) stopMenu("The menu owner changed. No command was sent.");
         if (!pendingOwner) debug.mark("owner-unverified");
         pendingOwner = true;
@@ -479,9 +569,15 @@
       if (preview) return;
       report("Delete command");
       const menuDialogs = new Set(dialogs());
+      const guard = watchConfirmation(thread, host, openedMenu, origin.saw(openedMenu));
       commandStarted = true;
-      press(item);
-      return { menuDialogs, menu: openedMenu };
+      try {
+        press(item);
+        return { menuDialogs, menu: openedMenu, guard };
+      } catch (error) {
+        guard.stop();
+        throw error;
+      }
     } finally {
       origin.stop();
       // An unrecognized command can leave the history aria-hidden during the next scan.
@@ -549,9 +645,34 @@
   }
 
   async function processThread(expected, preview, report, job = null, history = null) {
+    // Only physical input on the Google page interrupts deletion. Let the
+    // page handle it, but never send another automated click afterwards.
+    const interaction = "Page interaction stopped deletion. Check your history.";
+    const events = preview ? [] : ["pointerdown", "touchstart", "click", "keydown", "wheel"];
+    let interrupted = false;
+    function interrupt(event) {
+      if (!event.isTrusted || interrupted) return;
+      interrupted = true;
+      if (job) {
+        job.stopping = true;
+        job.error = interaction;
+      }
+    }
+    for (const type of events) window.addEventListener(type, interrupt, { capture: true, passive: true });
+    try {
+      return await runThread(expected, preview, report, job, history, () => {
+        if (interrupted) fail(interaction);
+      });
+    } finally {
+      for (const type of events) window.removeEventListener(type, interrupt, true);
+    }
+  }
+
+  async function runThread(expected, preview, report, job, history, checkInput) {
     const href = job ? job.href : location.href;
     const active = job?.activeId === expected.id;
     function context(verifying = false) {
+      if (!verifying) checkInput();
       if (job ? job.invalidated : document.hidden) fail(changed);
       if (!isAimURL(href)) fail(changed);
       if (location.href === href) return;
@@ -666,7 +787,7 @@
     check();
     const command = await useChatMenu(thread, check, report, preview);
     if (preview) return;
-    const { menuDialogs, menu } = command;
+    const { menuDialogs, menu, guard } = command;
 
     // A detached node alone cannot distinguish deletion from an unloaded page.
     const retained = history.filter(entry => entry.id !== expected.id);
@@ -688,28 +809,38 @@
       return true;
     }
 
-    let sawDialog = false;
+    let sawDialog = false, waitingForPanel = false;
     function findConfirm() {
       const dialog = only(dialogs().filter(el => !menuDialogs.has(el)));
-      if (!dialog) return removed();
+      if (!dialog) {
+        if (removed()) return true;
+        checkInput();
+        return false;
+      }
       sawDialog = true;
       check(true);
-      checkOwner(dialog, thread);
+      waitingForPanel = !guard.readyToConfirm(dialog);
+      if (waitingForPanel) return;
       const button = action(dialog, c.confirm, inspectDelete);
       if (button) checkOwner(button, thread);
       return button;
     }
-    const confirm = await wait(findConfirm, c.ms.dialog, () => {
-      if (sawDialog) return "The dialog is open, but the confirmation button is unavailable.";
-      if (visible(menu)) stopMenu("The menu stayed open after one click. Check your history before retrying.");
-      return "Google did not open a dialog. Could not verify chat removal.";
-    }, mismatch);
-    if (confirm !== true) {
-      report("Google confirmation");
-      // The button can appear before Google attaches its click handler.
-      await sleep(c.ms.confirmReady);
-      if (findConfirm() !== confirm) fail(changed);
-      press(confirm);
+    try {
+      const confirm = await wait(findConfirm, c.ms.dialog, () => {
+        if (waitingForPanel) fail("Could not verify the history confirmation. Check your history.");
+        if (sawDialog) return "The dialog is open, but the confirmation button is unavailable.";
+        if (visible(menu)) stopMenu("The menu stayed open after one click. Check your history before retrying.");
+        return "Google did not open a dialog. Could not verify chat removal.";
+      }, mismatch);
+      if (confirm !== true) {
+        report("Google confirmation");
+        // The button can appear before Google attaches its click handler.
+        await sleep(c.ms.confirmReady);
+        if (findConfirm() !== confirm) fail(changed);
+        press(confirm);
+      }
+    } finally {
+      guard.stop();
     }
     report("Verify removal");
     // A redraw can interrupt the settling interval. Wait for a complete list again,
@@ -809,7 +940,10 @@
         return;
       }
       const ids = activeIds();
-      const sessions = [root, ...all(root, c.session)];
+      const sessions = all(root, c.session);
+      for (let el = root; el; el = el.parentElement) {
+        if (el.matches(c.session)) sessions.push(el);
+      }
       for (const el of sessions) {
         const id = el.getAttribute(attr.session);
         if (id && shown(el)) ids.add(id.trim());
