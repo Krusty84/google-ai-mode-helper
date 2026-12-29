@@ -4,19 +4,6 @@
  */
 
 Object.assign(globalThis.AIM_CONFIG, {
-  titleLabels: [
-    "{action} {title}", "{action}: {title}",
-    ...["«»", '""', "“”", "„“", "‘’", "''"].flatMap(([open, close]) =>
-      ["{action} ", "{action}: "].flatMap(prefix =>
-        ["{title}", " {title} "].map(title => prefix + open + title + close))),
-    "{title} löschen", "„{title}“ löschen", "{title} verwijderen", "{title} sil",
-    "{title} मिटाएं", "{title} को मिटाएं", "{title} मिटाएँ", "{title} को मिटाएँ",
-    "{title} মুছুন", "{title} মুছে ফেলুন", "{title} حذف کریں", "{title} को हटाएं",
-    "{title} हटवा", "{title} કાઢી નાખો", "{title} ਮਿਟਾਓ", "{title} நீக்கு",
-    "{title} తొలగించు", "{title} ಅಳಿಸಿ", "{title} ഇല്ലാതാക്കുക", "{title} را حذف کنید",
-    "删除{title}", "删除“{title}”", "刪除{title}", "刪除「{title}」",
-    "{title}を削除", "「{title}」を削除", "{title} 삭제", "{title}을 삭제", "{title}를 삭제"
-  ],
   blockedLabels: [
     "Удалить все", "Удалить всё", "Удалить всю историю", "Удалить все чаты",
     "Удалить все диалоги", "Удалить историю", "Delete all", "Delete history",

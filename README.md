@@ -70,6 +70,14 @@ Open the Markdown file and check both files in the ZIP archive. On iPad, test to
 5. Select a chat. To select a range with a keyboard, hold **Shift** and click the last chat in the range. On iPad, tap each chat that you want.
 6. Check the number of selected chats. The selection includes chats hidden by the filter.
 
+### Load more chats
+
+**Load all** continues while new chat IDs appear. If the list stalls, it scrolls up slightly and returns to the bottom once.
+It stops after eight seconds without new IDs, a loading indicator or a **Show more** button.
+If Google keeps showing the indicator or button for 30 seconds without adding chats, the extension reports a timeout.
+Click **Load all** again to continue. Use **Stop** to interrupt loading.
+If Google replaces existing IDs during loading, check the list again.
+
 ### Save a title filter
 
 1. Type a word or phrase in **Search by title**. Click **☆** to save it as a tag below the field.
@@ -135,32 +143,6 @@ Clear the **Select all** checkbox to remove all selections, including pinned and
 A filter change keeps your selection. **Refresh list** updates the list without opening a chat menu.
 Refreshing the list or closing the popup clears an unconfirmed selection.
 
-Loading stops after three attempts without new chats or 80 steps. Slow loading can limit the list.
-If Google replaces rows while you load more chats, check the list again.
-
-### Record a deletion problem
-
-1. Turn on **Debug log** and select one chat. Click **Test menu for one chat (no deletion)**.
-   This opens the chat menu, checks the command and tries to close the menu. It sends no delete command.
-   Normal deletion is still permanent when logging is on.
-2. Keep the Google tab open. Click **View log**. You can reopen the extension. Reloading the Google tab clears the log.
-3. Review the report. Click **Copy JSON**. If the browser denies clipboard access, copy the selected text manually.
-   **Save JSON** provides a separate download. If you cannot share the file, the short error code above the text can help.
-4. Click **Clear** to erase the log in this tab and turn off recording.
-
-The log records how the extension verified the menu owner. `owner-unverified` means it could not connect
-the menu to the selected chat. `owner-changed` means the connection changed during the check.
-For a shared dialog, `menu-return-missing`, `dialog-origin-missing`, `dialog-focus-missing` and
-`panel-still-active` record what the extension is waiting for. `panel-dialog-ready` means the checks passed.
-The `page-input` code indicates an interruption on the Google page.
-Title and `aria-label` comparisons are diagnostic only. For example, `row-prefix` means the row has only
-the beginning of the menu title. This does not stop the queue.
-
-The log keeps the last 256 events. It freezes on the first failure (**Captured**).
-To record another attempt, clear the log and enable recording again. Uncheck **Debug log** to pause without clearing.
-A captured log contains relative timings, queue position, control checks and changes to the page structure.
-A click returning does not prove that Google accepted a command. The log records the confirmation and removal checks separately.
-
 ### Google interface languages
 
 - Arabic, Bengali, Chinese (Simplified and Traditional), Czech, Danish, Dutch, English, Filipino, Finnish, French, German.
@@ -177,7 +159,7 @@ In Firefox, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup if t
 
 If Google changes the page, inspect it in the affected browser and update [the test page](tests/googleAiModeHistory.test.mjs).
 Edit selectors in [the page configuration](extension/googleAiModeConfig.js). Use stable attributes and roles. Do not use generated CSS classes or fixed nesting levels.
-Edit command labels, blocked commands, and title patterns in [the command list](extension/googleAiModeCommands.js).
+Edit command labels and blocked commands in [the command list](extension/googleAiModeCommands.js).
 
 | Configuration fields | What to check |
 | --- | --- |
@@ -193,8 +175,8 @@ Edit command labels, blocked commands, and title patterns in [the command list](
 | `decorative`, `icon`, `iconWords` | Exclude icon text from the command label. |
 | `dialog`, `confirm` | Find the Google confirmation dialog and its button. |
 | `attributes.label`, `deleteLabels`, `more`, `moreLabels` | Use visible text for single-chat commands. History loading also accepts accessible labels. |
-| `titleLabels`, `blockedLabels` | Compare titles only in debug logs. Reject visible bulk commands. |
+| `blockedLabels` | Reject visible bulk commands. |
 | `deleteMarker` | Require `data-id="deleteButton"` on the command or its wrapper. Check the menu, marker, and command text again before the click. |
 | `hidden`, `disabled` | Check which controls are hidden or unavailable. |
-| `ms`, `loading` | Check delays in milliseconds and limits on loading attempts. |
+| `ms`, `loading` | Check the polling interval, quiet period and loading timeout in milliseconds. |
 

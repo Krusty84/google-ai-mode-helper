@@ -53,7 +53,7 @@ globalThis.AIM_CONFIG = {
   link: 'a[href]',
   skip: 'button, [role="button"], nav, form, input, textarea, select, svg, script, style, noscript, iframe, template, [role="menu"], [role="toolbar"]',
   pending: '[aria-busy="true"], [role="progressbar"], [data-streaming="true"], [data-complete="false"]',
-  // List presentation, export and diagnostics only.
+  // List presentation and export only.
   title: '[data-thread-title], [role="heading"]',
   fullTitleAttributes: ["data-thread-title", "title"],
   pin: '[data-pinned="true"], [role="img"]:not([aria-hidden="true"])',
@@ -84,7 +84,7 @@ globalThis.AIM_CONFIG = {
     poll: 100, scroll: 150, progress: 350, panel: 3000, sidebar: 6000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
     menuReady: 120, confirmReady: 250, settle: 1600, load: 1000, chat: 20000, chatReady: 1400
   },
-  loading: { maxSteps: 80, idleSteps: 3 }
+  loading: { quietMs: 8000, timeoutMs: 30000 }
 };
 
 globalThis.isAimURL = function (href) {

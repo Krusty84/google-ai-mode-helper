@@ -16,6 +16,7 @@ const common = files("extension");
 
 for (const target of ["firefox", "chrome", "safari"]) test(target + " folder and ZIP", async () => {
   const zip = await JSZip.loadAsync(read(`dist/${pkg.name}-${target}-${pkg.version}.zip`), { checkCRC32: true });
+  assert.equal(zip.file("googleAiModeDebug.js"), null);
   const m = JSON.parse(await zip.file("manifest.json").async("string"));
   assert.equal(pkg.name, "google-ai-mode-helper");
   assert.equal(m.manifest_version, 3);

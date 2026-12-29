@@ -85,15 +85,3 @@ footer { justify-content: space-between; border-top: 1px solid var(--edge); padd
   input[type="checkbox"] { width: 20px; height: 20px }
   footer { flex-wrap: wrap }
 }
-
-#debugTools:not([hidden]) { display: flex; align-items: center; gap: 8px; padding: 8px 18px; border-top: 1px solid var(--edge); font-size: 13px }
-#debugTools label { gap: 6px }
-#debugState { flex: 1; color: var(--muted); font-size: 12px }
-#debugTools button { font-size: 12px; padding: 6px 9px }
-#testMenu { margin: 0 18px 10px; width: calc(100% - 36px); color: var(--green) }
-#debugReport { padding: 0 18px 12px }
-#debugSummary:not(:empty) { font-size: 13px; overflow-wrap: anywhere; margin-bottom: 6px }
-#debugReport div:not(#debugSummary) { display: flex; align-items: center; justify-content: space-between; margin-top: 6px }
-#downloadDebug, #copyState { color: var(--green); font-size: 13px }
-#debugJSON { width: 100%; height: 118px; resize: none; padding: 7px; color: inherit; background: var(--soft); border: 1px solid var(--edge); font: 12px/1.35 monospace }
-body:has(#debugReport:not([hidden])) :is(#tools, #list, #testMenu, #refresh, footer:not(:has(#stop:not([hidden])))) { display: none }

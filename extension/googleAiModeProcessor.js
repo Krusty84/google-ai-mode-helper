@@ -68,13 +68,12 @@
     return scope === thread || all(scope, c.thread).length === 1 ? scope : thread;
   }
 
-  function threadTitle(thread, details) {
+  function threadTitle(thread) {
     const heading = thread.querySelector(c.title);
     const plain = !thread.childElementCount && thread.textContent?.trim();
     // Keep line breaks inside a title together. A subtitle in the next block
     // must not enter the title. Do not infer a longer title from a popup.
     let source = heading;
-    if (details) details.titleSource = heading ? "heading" : plain ? "plain" : "first-line";
     let text = (heading?.innerText || heading?.textContent || plain || "").trim();
     if (!text) {
       const lines = (thread.innerText || thread.textContent || "").trim();
@@ -83,10 +82,7 @@
       const block = first?.innerText?.trim();
       if (block && (lines === block || lines.startsWith(block + "\n"))) {
         source = first;
-        if (first.nextElementSibling || first.querySelector("br")) {
-          text = block;
-          if (details) details.titleSource = "block";
-        }
+        if (first.nextElementSibling || first.querySelector("br")) text = block;
       }
     }
     const ellipsis = /(?:…|\.\.\.)$/;
@@ -103,12 +99,11 @@
     }
     const [full] = titles;
     if (titles.size !== 1 || full.length <= prefix.length) return text;
-    if (details) details.titleSource = "metadata";
     return full;
   }
 
   // The delete queue carries only identity and pin state. Reading titles is
-  // reserved for the list, export and opt-in diagnostics.
+  // reserved for the list and export.
   function identity(thread) {
     const id = threadId(thread);
     if (!id) return;
@@ -117,10 +112,10 @@
     return { id, pinned };
   }
 
-  function readThread(thread, details) {
+  function readThread(thread) {
     const key = identity(thread);
     if (!key) return;
-    const title = threadTitle(thread, details);
+    const title = threadTitle(thread);
     return { ...key, title, thread };
   }
 
@@ -201,11 +196,11 @@
     return { short, denied, enabled, match: enabled && short && !denied };
   }
 
-  function moreCommand(el) {
+  function moreCommand(el, includeDisabled = false) {
     const names = c.moreLabels.map(norm);
     const text = actionText(el);
     const label = norm(el.getAttribute(attr.label));
-    return { match: ready(el) && (text || label) && (!text || names.includes(text)) &&
+    return { match: (includeDisabled || ready(el)) && (text || label) && (!text || names.includes(text)) &&
       (!label || names.includes(label)) };
   }
 
@@ -248,9 +243,7 @@
 
   function press(control) {
     if (!ready(control)) fail(changed);
-    debug.click(control, false);
     control.click();
-    debug.click(control, true);
   }
 
   const dialogs = () => innermost(all(document, c.dialog).filter(visible));
@@ -297,7 +290,7 @@
     for (const dialog of all(panel, c.dialog)) {
       if (foreignOrigin(dialog)) conflicts.add(dialog);
     }
-    let returned = false, candidate, lastState;
+    let returned = false, candidate;
     const owner = el => {
       const id = el.getAttribute("jsowner")?.trim();
       return id ? document.getElementById(id) : null;
@@ -369,8 +362,6 @@
         !moved ? "dialog-origin-missing" :
         !dialog.contains(document.activeElement) ? "dialog-focus-missing" :
         !panel.closest(c.hidden + ", [inert]") ? "panel-still-active" : "panel-dialog-ready";
-      if (state !== lastState) debug.mark(state);
-      lastState = state;
       return state === "panel-dialog-ready";
     }
 
@@ -526,7 +517,6 @@
       // Expansion alone cannot bind a previously hidden, unrelated menu.
       if ((kind === "expanded" && existing.includes(menu)) || !kind || (ownerKind && ownerKind !== kind)) {
         if (openedMenu) stopMenu("The menu owner changed. No command was sent.");
-        if (!pendingOwner) debug.mark("owner-unverified");
         pendingOwner = true;
         return;
       }
@@ -542,7 +532,6 @@
       openedId = menu.id;
       const candidates = all(menu, c.menuItem + ", " + c.deleteMarker).filter(fresh);
       items = innermost(candidates);
-      debug.candidates(menu, items, inspectDelete, ownerKind);
 
       // A marker can be the button or a boxless wrapper. Never walk upwards
       // from a decorative span into an unrelated command.
@@ -562,9 +551,7 @@
 
     let commandStarted = false;
     try {
-      debug.watch(thread, trigger);
       trigger.click();
-      debug.mark("menu-click-returned");
       let item = await wait(locate, c.ms.menu, () => {
         if (pendingOwner) stopMenu("Could not verify the menu owner. Press Esc to close the menu.");
         return openedMenu ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items)
@@ -606,7 +593,6 @@
       origin.stop();
       // An unrecognized command can leave the history aria-hidden during the next scan.
       // Never toggle a replacement menu or interfere with a pending deletion.
-      if (!commandStarted) debug.mark("before-menu-cleanup");
       const menuOpen = () => visible(openedMenu) || items.some(visible);
       if (!commandStarted && openedMenu && menuOpen() && locateMenu() === openedMenu) {
         // Do not click a replacement button or a control in an inert panel.
@@ -703,7 +689,6 @@
       if (!verifying || !active || withoutThread(location.href) !== withoutThread(href)) fail(changed);
     }
 
-    debug.begin(preview ? "preview" : "delete", expected, job);
     report("Find chat");
     let expanded = false;
     const containsAll = (ids, entries) => entries.every(entry => ids.has(entry.id));
@@ -724,7 +709,6 @@
           // A redraw can restore scrollTop to zero. Only retry positioning, never a click.
           settling = true;
           if (moves < 3) {
-            debug.mark("scroll-retry");
             scroll(thread);
           }
           return;
@@ -898,11 +882,8 @@
   let batch = null;
   let serial = 0;
 
-  const debug = globalThis.createAimDebug({ c, visible, threadId, readThread, norm });
-
   function record(step) {
     last.steps.push(step);
-    debug.stage(step);
   }
 
   // Remember IDs only in the current job. A rollback is counted once, even
@@ -940,22 +921,83 @@
     if (batch?.running) batch.invalidated = true;
   });
 
-  async function loadHistory(job) {
-    const { maxSteps, idleSteps } = c.loading;
-    let previous = snapshot();
-    let idle = 0;
-    job.done = previous.length;
-    for (let i = 0; i < maxSteps && idle < idleSteps && !job.stopping; i++) {
-      if (job.invalidated || job.href !== location.href) fail(changed);
-      const next = await more();
-      if (job.invalidated || job.href !== location.href) fail(changed);
-      const ids = new Set(next.map(t => t.id));
-      if (previous.some(t => !ids.has(t.id))) fail("Google replaced part of the list. Your selection was cleared.");
-      idle = next.length === previous.length ? idle + 1 : 0;
-      previous = next;
-      job.done = next.length;
+  // The loader can itself be a list item. Ignore per-chat indicators
+  // such as the progress bar in a share menu.
+  function historyLoading(scope) {
+    return scope.matches(c.pending) || all(scope, c.pending).some(el =>
+      visible(el) && !el.closest(c.thread + ", " + c.actionHost + ", " + c.popupMenu) &&
+      !el.closest(c.row)?.querySelector(c.thread));
+  }
+
+  // The last row can be above the lazy-load trigger. Only adjust scrollTop
+  // inside the history, including its outer container on narrow layouts.
+  function historyScroller(thread, scope) {
+    for (let el = thread?.parentElement; el && scope.contains(el); el = el.parentElement) {
+      if (el.clientHeight && el.scrollHeight > el.clientHeight &&
+          ["auto", "scroll"].includes(getComputedStyle(el).overflowY)) return el;
     }
-    job.limited = !job.stopping && idle < idleSteps;
+  }
+
+  async function loadHistory(job) {
+    const { quietMs, timeoutMs } = c.loading;
+    let previous = new Map(), lastGrowth = Date.now(), quietSince = lastGrowth;
+    let clicked = false, retried = false;
+    job.limited = false;
+    for (;;) {
+      if (job.invalidated || job.href !== location.href) fail(changed);
+      const root = panel();
+      const scope = root.closest("#" + c.panelId) || root;
+      const rows = scan(root, thread => {
+        const id = threadId(thread);
+        return id && { id, thread };
+      });
+      const now = Date.now();
+      for (const id of previous.keys()) {
+        if (!rows.has(id)) fail("Google replaced part of the list. Your selection was cleared.");
+      }
+      if (rows.size > previous.size) {
+        lastGrowth = quietSince = now;
+        clicked = retried = false;
+      }
+      previous = rows;
+      job.done = rows.size;
+      if (job.stopping) return;
+      // Only new IDs extend this deadline. A stuck spinner must not run forever.
+      if (now - lastGrowth >= timeoutMs) {
+        job.limited = true;
+        return;
+      }
+      const pending = historyLoading(scope);
+      const button = !pending && action(root, c.more, el => moreCommand(el, true));
+      if (pending || button) {
+        quietSince = now;
+        // A slow response can leave the same button enabled for several polls.
+        if (button && !clicked && ready(button)) {
+          press(button);
+          clicked = true;
+        }
+      } else {
+        if (now - quietSince >= quietMs) return;
+        const thread = [...rows.values()].at(-1)?.thread;
+        const scroller = historyScroller(thread, scope);
+        if (scroller) {
+          const end = scroller.scrollHeight - scroller.clientHeight;
+          // Returning to the same offset emits no scroll event. Leave the edge
+          // once per page, then recheck the panel before scrolling back down.
+          if (!retried && now > quietSince && scroller.scrollTop >= end - 1) {
+            retried = true;
+            const step = Math.min(scroller.clientHeight, Math.max(50, end * 0.05));
+            scroller.scrollTo({ top: Math.max(0, end - step), behavior: "instant" });
+            await sleep(c.ms.poll);
+            continue;
+          }
+          scroller.scrollTo({ top: end, behavior: "instant" });
+        } else {
+          thread?.scrollIntoView({ block: "end", behavior: "instant" });
+        }
+      }
+      await sleep(c.ms.load);
+    }
   }
 
   async function readChat(job, expected) {
@@ -1089,11 +1131,9 @@
         history = rows;
         job.completed.add(thread.id);
         job.done++;
-        debug.finish();
         last.state = "done";
       }
     } catch (error) {
-      if (job.kind !== "export") debug.failure(error, job.kind);
       if (last && job.kind === "delete") last.state = "stopped";
       const step = job.kind === "delete" && last?.steps.at(-1);
       job.error = errorText(error, step);
@@ -1139,12 +1179,9 @@
   }
 
   async function run(message) {
-    // The popup must be able to save a log while a batch is running or the panel is hidden.
-    if (message.op === "debug") return debug.control(message.action);
     if (message.op === "report") return { report: last, batch: progress() };
     if (message.op === "stop") {
       if (batch?.running && batch.id === message.id) {
-        if (batch.kind !== "export") debug.mark("stop-requested");
         batch.stopping = true;
       }
       return { batch: progress(), report: last };
@@ -1157,7 +1194,6 @@
     if (message.op === "start" || message.op === "load" || message.op === "export") {
       try { return startBatch(message); }
       catch (error) {
-        if (message.op !== "export") debug.failure(error, "start");
         return { error: errorText(error) };
       }
     }
@@ -1171,7 +1207,6 @@
     try {
       if (operation) {
         const rows = await processThread(message.thread, last.preview, record);
-        debug.finish();
         last.state = "done";
         return last.preview ? { menuReady: true, report: last } : { rows, report: last };
       }
@@ -1192,7 +1227,6 @@
       if (!rows.length && all(root, c.row + ", " + c.thread).some(visible)) mismatch("Could not read the history rows.");
       return { rows, activeId: activeChatId(), report: last, batch: progress() };
     } catch (error) {
-      if (operation || message.op === "scan" || message.op === "more") debug.failure(error, message.op);
       if (operation) last.state = "stopped";
       const step = operation && last.steps.at(-1);
       return { error: errorText(error, step), report: last, batch: progress() };

@@ -40,24 +40,5 @@
     <button id="confirm" class="danger solid" hidden>Delete permanently</button>
     <button id="stop" hidden>Stop</button>
   </footer>
-  <div id="debugTools" hidden>
-    <label title="Record menu and history checks in this tab until the first error or reload.">
-      <input id="debug" type="checkbox"> Debug log
-    </label>
-    <span id="debugState" role="status"></span>
-    <button id="saveDebug" disabled>View log</button>
-    <button id="clearDebug" disabled>Clear</button>
-  </div>
-  <button id="testMenu" hidden disabled>Test menu for one chat (no deletion)</button>
-  <section id="debugReport" hidden>
-    <div id="debugSummary"></div>
-    <textarea id="debugJSON" readonly spellcheck="false" aria-label="Debug JSON"></textarea>
-    <div>
-      <button id="copyDebug">Copy JSON</button>
-      <a id="downloadDebug" download="google-ai-mode-debug.json">Save JSON</a>
-      <button id="closeDebug">Close</button>
-    </div>
-    <span id="copyState" role="status"></span>
-  </section>
 </body>
 </html>

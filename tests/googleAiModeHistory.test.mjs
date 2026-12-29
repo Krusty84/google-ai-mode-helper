@@ -49,9 +49,12 @@ function fixture(opts = {}) {
     browser: { runtime: { onMessage: { addListener(fn) { assert.ok(!handle); handle = fn; } } } }
   });
   vm.runInContext(config, context);
-  vm.runInContext(file("googleAiModeDebug.js"), context);
   vm.runInContext(commands, context);
-  Object.assign(context.AIM_CONFIG.ms, { poll: 1, scroll: 1, panel: 55, sidebar: 100, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1, load: 1 });
+  Object.assign(context.AIM_CONFIG.ms, { poll: 1, scroll: 1, panel: 55, sidebar: 100, trigger: 35, menu: 35, dialog: 40, removal: 55, menuReady: 1, confirmReady: 1, settle: 1 });
+  if (!opts.loadClock) {
+    context.AIM_CONFIG.ms.load = 1;
+    Object.assign(context.AIM_CONFIG.loading, { quietMs: 20, timeoutMs: 100 });
+  }
   vm.runInContext(driver, context);
   vm.runInContext(driver, context);
   const call = (op, thread, opening) => handle({ channel: "google-ai-mode-helper-v1", op, opening,
@@ -134,26 +137,16 @@ function fixture(opts = {}) {
   return { document, list, log, warnings, call, handle, context, location };
 }
 
-const debugRequest = (f, action) => f.handle({ channel: "google-ai-mode-helper-v1", op: "debug", action });
-
-test("Debug log is off by default, tab-local, and independent of the popup", async () => {
+test("The popup checks the first menu once per opening without a log or manual test", async () => {
   const f = fixture();
   const view = await popup({}, f);
-  assert.equal(view.get("saveDebug").disabled, true);
-  assert.equal((await debugRequest(f, "save")).log.events.length, 0);
-  view.get("debug").checked = true;
-  await view.get("debug").onchange();
-  assert.equal(view.get("debugState").textContent, "Recording");
-  const second = await popup({}, f);
-  assert.equal(second.get("debug").checked, true);
-  const { log } = await debugRequest(f, "save");
-  assert.ok(log.events.some(e => e.event === "begin" && e.preview));
-  assert.ok(!log.events.some(e => e.event === "before-click"));
-  assert.equal((await debugRequest(fixture(), "status")).count, 0);
+  for (const id of ["debug", "saveDebug", "testMenu", "debugReport"]) assert.equal(view.get(id), null);
+  assert.match((await f.call("debug")).error, /Unknown command/);
+  await popup({}, f);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
 });
 
-test("The first menu failure survives cleanup, another scan, and reopening the popup", async () => {
+test("An unrecognized command stops the queue without exposing private data", async () => {
   const secret = "PRIVATE-4207";
   const f = fixture({ maskMenu: true, unlinked: true, onOpen({menu}) {
     menu.lastElementChild.setAttribute("aria-label", "Delete https://private.test/" + secret);
@@ -164,80 +157,29 @@ test("The first menu failure survives cleanup, another scan, and reopening the p
   a.textContent = secret;
   a.setAttribute("data-thread-id", secret);
   f.list.querySelector("div[id]").id = "actions-button-" + secret;
-  await debugRequest(f, "enable");
   await f.call("start", (await f.call("scan")).rows);
   const job = await waitForJob(f);
   assert.equal(job.done, 0);
-  const { log } = await debugRequest(f, "save");
-  assert.equal(log.captured, true);
-  const end = log.events.at(-1);
-  assert.equal(end.reason, "command-not-recognized");
-  assert.equal(end.ordinal, 1);
-  assert.equal(end.total, 3);
-  assert.ok(log.events.some(e => e.event === "candidates" && e.flags.some(x =>
-    x.marked && x.short && x.hasLabel && !x.withTitle)));
-  assert.ok(log.events.some(e => e.event === "before-menu-cleanup" && !e.visiblePanels));
-  assert.doesNotMatch(JSON.stringify(log), /PRIVATE|Одинаковое|private.test|https:|actions-button|Удалить|<button/);
-  const reopened = await popup({}, f);
-  assert.equal(reopened.get("debugState").textContent, "Captured");
-  assert.equal(reopened.get("saveDebug").disabled, false);
-  assert.deepEqual((await debugRequest(f, "save")).log, log);
-  await reopened.get("clearDebug").onclick();
-  const cleared = await debugRequest(f, "status");
-  assert.equal(cleared.count, 0);
-  assert.ok(!cleared.active && !cleared.captured);
+  assert.ok(job.error);
+  assert.doesNotMatch(JSON.stringify([job, f.warnings]), /PRIVATE|Одинаковое|private.test|https:|actions-button|Удалить|<button/);
 });
 
-test("Log the detached trigger before a hidden panel can mask the failure", async () => {
+test("Stop when a trigger is detached and the panel is hidden", async () => {
   const f = fixture({ maskMenu: true, onOpen({node}) {
     node.querySelector("button").remove();
   } });
-  await debugRequest(f, "enable");
   await f.call("start", (await f.call("scan")).rows);
   await waitForJob(f);
   assert.ok((await f.call("scan")).error);
-  const { log } = await debugRequest(f, "save");
-  assert.equal(log.events.at(-1).step, "Chat menu");
-  assert.ok(log.events.some(e => e.state?.trigger === "detached"));
-  assert.ok(!log.events.some(e => e.event === "before-click"));
   assert.deepEqual(f.log, ["menu:a"]);
 });
 
-test("Saving a live log does not replay a click or expose data in progress messages", async () => {
+test("A progress report does not replay a click or expose chat data", async () => {
   const f = fixture({ delay: 20 });
-  await debugRequest(f, "enable");
   await f.call("start", [(await f.call("scan")).rows[0]]);
-  const running = await debugRequest(f, "save");
-  assert.equal(running.log.events.at(-1).event, "live-snapshot");
   assert.ok(!("log" in (await f.call("report"))));
   assert.equal((await waitForJob(f)).done, 1);
-  const { log } = await debugRequest(f, "save");
-  assert.deepEqual(Array.from(log.events.filter(e => e.event === "before-click"), e => e.step),
-    ["Delete command", "Google confirmation"]);
-  assert.equal(log.events.at(-1).event, "complete");
-  assert.equal(log.events.at(-1).matches, 0);
   assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a"]);
-});
-
-test("Paused logs do not collect events, and the ring buffer keeps the last failure", async () => {
-  const f = fixture();
-  const t = (await f.call("scan")).rows[0];
-  await debugRequest(f, "enable");
-  const paused = await debugRequest(f, "pause");
-  await f.call("preview", t);
-  assert.equal((await debugRequest(f, "status")).count, paused.count);
-  for (let i = 0; i < 260; i++) {
-    await debugRequest(f, "enable");
-    await debugRequest(f, "pause");
-  }
-  await debugRequest(f, "enable");
-  f.list.querySelector("a").scrollIntoView = () => { throw new Error("PRIVATE-ERROR-42"); };
-  await f.call("preview", t);
-  const { log } = await debugRequest(f, "save");
-  assert.equal(log.events.length, 256);
-  assert.ok(log.dropped > 0);
-  assert.equal(log.events.at(-1).reason, "other");
-  assert.doesNotMatch(JSON.stringify(log), /PRIVATE/);
 });
 
 test("The popup identifies the extension and the search field", () => {
@@ -518,7 +460,6 @@ async function popup(opts = {}, f = fixture(opts)) {
   const { document, Event } = parseHTML(file("main.html"));
   const copy = opts.json ? value => JSON.parse(JSON.stringify(value)) : structuredClone;
   const browser = {
-    runtime: { getManifest: () => ({ version: "1.0.0" }) },
     tabs: {
       query: async () => [{ id: 12, url: f.location.href }],
       sendMessage: async (id, msg, options) => {
@@ -534,13 +475,13 @@ async function popup(opts = {}, f = fixture(opts)) {
           for (const name of files) vm.runInContext(file(name), f.context);
           return;
         }
-        assert.deepEqual(Array.from(files), ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeDebug.js", "googleAiModeProcessor.js"]);
+        assert.deepEqual(Array.from(files), ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]);
       }
     }
   };
   const storage = opts.storage || new Map();
   const localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
-  const ctx = vm.createContext({ document, browser, URL, setTimeout, localStorage, navigator: opts.navigator });
+  const ctx = vm.createContext({ document, browser, URL, setTimeout, localStorage });
   vm.runInContext(config, ctx);
   ctx.AIM_CONFIG.ms.progress = 2;
   const opened = vm.runInContext(file("main.js"), ctx);
@@ -1615,6 +1556,132 @@ test("подгрузка сохраняет выбор и не добавляе�
   assert.equal(get("load").hidden, false);
   assert.equal(get("status").classList.contains("loading"), false);
   assert.deepEqual(boxes().map(t => t.checked), [true, false, false, false]);
+});
+
+// Advance only the page driver's clock. Use production load intervals without
+// making every test wait for the full quiet period.
+function loadFixture(tick) {
+  const f = fixture({ loadClock: true });
+  let now = 0;
+  f.context.Date = { now: () => now };
+  f.context.setTimeout = (fn, delay) => setImmediate(() => {
+    now += delay;
+    tick?.(now, f);
+    fn();
+  });
+  return f;
+}
+
+test("Load all waits across slow pages and counts the final partial page", async () => {
+  const pages = [[4600, 80], [9286, 90], [9306, 98]];
+  let count = 70;
+  const f = loadFixture(now => {
+    while (pages.length && now >= pages[0][0]) {
+      const [, end] = pages.shift();
+      while (count < end) f.list.insertAdjacentHTML("beforeend", row(++count));
+    }
+  });
+  f.list.innerHTML = Array.from({ length: count }, (_, i) => row(i + 1)).join("");
+  await f.call("load");
+  const job = await waitForJob(f);
+  assert.equal(job.error, "");
+  assert.equal(job.done, 98);
+  assert.equal(job.limited, false);
+  assert.deepEqual(f.log, []);
+});
+
+test("Load all re-enters the bottom of the history to trigger another page", async () => {
+  const f = loadFixture();
+  const offsets = [];
+  Object.defineProperties(f.list, { clientHeight: { value: 200 }, scrollHeight: { value: 1200 } });
+  f.list.scrollTop = 1000;
+  f.context.getComputedStyle = el => ({ visibility: "visible", overflowY: el === f.list ? "auto" : "visible" });
+  f.list.scrollTo = ({ top }) => {
+    if (f.list.scrollTop === top) return;
+    offsets.push(top);
+    f.list.scrollTop = top;
+    if (top === 1000 && offsets.length === 2) f.list.insertAdjacentHTML("beforeend", row("d"));
+  };
+  await f.call("load");
+  const job = await waitForJob(f);
+  assert.equal(job.done, 4, job.error);
+  assert.ok(offsets[0] < 1000 && offsets[1] === 1000);
+  assert.equal(f.list.scrollTop, 1000);
+  assert.deepEqual(f.log, []);
+});
+
+test("Load all waits for the history spinner and never repeats a pending click", async () => {
+  const f = loadFixture(now => {
+    if (now >= 11000) spinner.remove();
+    if (now >= 16000 && more.isConnected) {
+      more.remove();
+      f.list.insertAdjacentHTML("beforeend", row("d"));
+    }
+  });
+  f.list.insertAdjacentHTML("beforeend", '<li><span role="progressbar"></span></li>');
+  const spinner = f.list.lastElementChild;
+  const more = f.document.createElement("button");
+  more.textContent = "Show more";
+  more.onclick = () => f.log.push(spinner.isConnected ? "early" : "load");
+  f.list.parentElement.append(more);
+  await f.call("load");
+  const job = await waitForJob(f);
+  assert.equal(job.done, 4, job.error);
+  assert.deepEqual(f.log, ["load"]);
+});
+
+test("Load all reports an incomplete result for a stuck loading indicator", async () => {
+  const f = loadFixture();
+  f.list.setAttribute("aria-busy", "true");
+  await f.call("load");
+  const job = await waitForJob(f);
+  assert.equal(job.done, 3);
+  assert.equal(job.limited, true);
+  assert.deepEqual(f.log, []);
+});
+
+test("Load all waits for a disabled history button and ignores unrelated progress bars", async () => {
+  const f = loadFixture(now => {
+    if (now >= 10500) more.disabled = false;
+  });
+  f.list.querySelector("div[id]").insertAdjacentHTML("beforeend", '<div role="progressbar"></div>');
+  f.list.insertAdjacentHTML("beforeend", '<div role="progressbar" hidden></div>');
+  const more = f.document.createElement("button");
+  more.textContent = "Show more";
+  more.disabled = true;
+  more.onclick = () => {
+    f.list.insertAdjacentHTML("beforeend", row("d"));
+    more.remove();
+  };
+  f.list.parentElement.append(more);
+  await f.call("load");
+  const job = await waitForJob(f);
+  assert.equal(job.done, 4, job.error);
+  assert.equal(job.limited, false);
+  assert.deepEqual(f.log, []);
+});
+
+test("Load all keeps going beyond 80 pages while new IDs appear", async () => {
+  const f = loadFixture();
+  const more = f.document.createElement("button");
+  more.textContent = "Show more";
+  let count = 0;
+  more.onclick = () => {
+    f.list.insertAdjacentHTML("beforeend", row(++count));
+    if (count === 83) more.remove();
+  };
+  f.list.parentElement.append(more);
+  await f.call("load");
+  const job = await waitForJob(f);
+  assert.equal(job.done, 86, job.error);
+  assert.equal(job.limited, false);
+});
+
+test("Load all detects a replaced ID even with the same row count", async () => {
+  const f = loadFixture(() => f.list.querySelector("a").setAttribute("data-thread-id", "other"));
+  await f.call("load");
+  assert.match((await waitForJob(f)).error, /replaced part of the list/);
+  assert.deepEqual(f.log, []);
 });
 
 test("Reopening the popup restores the loading indicator until the load stops", async () => {
@@ -2882,82 +2949,19 @@ for (const markup of [
   assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c"]);
 });
 
-test("A row prefix is diagnostic only in a four-item portal menu", async () => {
+test("A truncated title does not prevent deletion in a four-item portal menu", async () => {
   const f = fixture({ unlinked: true, maskMenu: true, onOpen({menu, node}) {
     if (node === f.list.lastElementChild) fourActions(menu, "PRIVATE title continued");
   } });
   f.list.lastElementChild.querySelector("a").textContent = "PRIVATE title";
   const v = await popup({}, f);
-  v.get("debug").checked = true;
-  await v.get("debug").onchange();
   v.choose(2);
-  await v.get("testMenu").onclick();
-  assert.equal(v.get("debugState").textContent, "Recording");
   assert.equal(v.get("review").disabled, false);
-  await v.get("saveDebug").onclick();
-  const text = v.get("debugJSON").value;
-  const log = JSON.parse(text);
-  assert.ok(log.events.some(e => e.event === "candidates" && e.owner === "expanded" &&
-    e.flags.at(-1).match && e.flags.at(-1).relation === "row-prefix"));
-  assert.doesNotMatch(text + f.warnings, /PRIVATE|continued/);
-  v.get("closeDebug").onclick();
   v.get("review").click();
   f.list.lastElementChild.querySelector("a").textContent = "";
   await v.get("confirm").onclick();
   assert.equal((await f.call("report")).batch.done, 1);
-  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:c", "close:c", "menu:c", "item:c", "confirm:c"]);
-});
-
-test("Test menu checks just the selected row and cannot delete or start a queue", async () => {
-  const v = await popup();
-  assert.ok(v.get("testMenu").hidden);
-  v.get("debug").checked = true;
-  await v.get("debug").onchange();
-  assert.ok(v.get("testMenu").disabled);
-  v.choose(2);
-  v.choose(0);
-  assert.ok(v.get("testMenu").disabled);
-  await v.get("testMenu").onclick();
-  v.choose(0);
-  assert.ok(!v.get("testMenu").hidden && !v.get("testMenu").disabled);
-  await v.get("testMenu").onclick();
-  assert.ok(v.boxes()[2].checked);
-  assert.ok(!v.get("review").disabled);
-  assert.equal((await v.call("report")).batch, null);
-  assert.deepEqual(v.log, ["menu:a", "close:a", "menu:c", "close:c"]);
-});
-
-for (const denied of [true, false]) test("View, copy, download and clear JSON without Blob, denied=" + denied, async () => {
-  let copied, selected = false;
-  const v = await popup({ navigator: { clipboard: { async writeText(text) {
-    if (denied) throw Error("denied");
-    copied = text;
-  } } } });
-  v.get("debug").checked = true;
-  await v.get("debug").onchange();
-  await v.get("saveDebug").onclick();
-  const field = v.get("debugJSON");
-  field.select = () => { selected = true; };
-  assert.ok(!v.get("debugReport").hidden);
-  const text = field.value;
-  assert.equal(JSON.parse(text).version, "1.0.0");
-  assert.equal(JSON.parse(text).events[0].event, "enabled");
-  const url = v.get("downloadDebug").getAttribute("href");
-  assert.match(url, /^data:application\/json;charset=utf-8,/);
-  assert.equal(decodeURIComponent(url.split(",")[1]), text);
-  await v.get("copyDebug").onclick();
-  assert.equal(selected, denied);
-  assert.equal(copied, denied ? undefined : text);
-  v.get("closeDebug").onclick();
-  assert.ok(v.get("debugReport").hidden);
-  assert.equal(field.value, "");
-  await v.get("saveDebug").onclick();
-  assert.equal(field.value, text);
-  await v.get("clearDebug").onclick();
-  assert.equal(field.value, "");
-  assert.equal(v.get("downloadDebug").getAttribute("href"), null);
-  assert.ok(v.get("debugReport").hidden && v.get("saveDebug").disabled);
-  assert.deepEqual(v.log, ["menu:a", "close:a"]);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "menu:c", "item:c", "confirm:c"]);
 });
 
 for (const stuck of [false, true]) test("A scroll reset retries only positioning, stuck=" + stuck, async () => {
@@ -2975,14 +2979,10 @@ for (const stuck of [false, true]) test("A scroll reset retries only positioning
     if (calls === 1 || stuck) setTimeout(() => { top = 3000; }, 3);
   };
   Object.assign(f.context.AIM_CONFIG.ms, { scroll: 15, panel: 150 });
-  await debugRequest(f, "enable");
   const result = await f.call("delete", (await f.call("scan")).rows[2]);
   assert.equal(calls, stuck ? 3 : 2);
   assert.equal(!!result.error, stuck);
   assert.deepEqual(f.log, stuck ? [] : ["menu:c", "item:c", "confirm:c"]);
-  const { log } = await debugRequest(f, "save");
-  assert.equal(log.events.filter(e => e.event === "scroll-retry").length, calls - 1);
-  if (stuck) assert.equal(log.events.at(-1).reason, "scroll-unstable");
 });
 
 test("Allow pending animation completion handlers to run before a single command click", async () => {
@@ -3108,13 +3108,9 @@ for (const [kind, change] of [
   }]
 ]) test("Never use a matching label as ownership evidence for " + kind, async () => {
   const f = fixture({ unlinked: true, noOwner: true, onOpen: change });
-  await debugRequest(f, "enable");
   const result = await f.call("delete", (await f.call("scan")).rows[0]);
   assert.ok(result.error);
   assert.deepEqual(f.log, ["menu:a"]);
-  const log = (await debugRequest(f, "save")).log;
-  if (kind.startsWith("anonymous")) assert.equal(log.events.at(-1).reason, "owner-unverified");
-  assert.doesNotMatch(JSON.stringify(log), /Одинаковое название|actions-button-/);
 });
 
 for (const [kind, change] of [
@@ -3202,15 +3198,11 @@ function sharedConfirmation(change = () => {}, prepare) {
 
 test("Wait for the shared dialog to receive focus and the panel to hide on each activation", async () => {
   const f = sharedConfirmation(plan => { plan.delay = 12; });
-  await debugRequest(f, "enable");
   const { rows } = await f.call("scan");
   await f.call("start", [rows[2], rows[0]]);
   const job = await waitForJob(f);
   assert.equal(job.done, 2, job.error);
   assert.deepEqual(f.log, ["menu:c", "item:c", "confirm:c", "menu:a", "item:a", "confirm:a"]);
-  const { log } = await debugRequest(f, "save");
-  assert.equal(log.events.filter(e => e.event === "panel-dialog-ready").length, 2);
-  assert.doesNotMatch(JSON.stringify(log), /PRIVATE-panel|internal-heading/);
 });
 
 for (const [name, change] of [
@@ -3276,15 +3268,11 @@ test("A previous menu return cannot authorize the next use of the same dialog", 
     if (host.id === "actions-button-c") plan.back = f.document.body;
   });
   const { rows } = await f.call("scan");
-  await debugRequest(f, "enable");
   await f.call("start", [rows[0], rows[2]]);
   const job = await waitForJob(f);
   assert.equal(job.done, 1);
   assert.match(job.error, /Could not verify the history confirmation/);
   assert.deepEqual(f.log, ["menu:a", "item:a", "confirm:a", "menu:c", "item:c"]);
-  const { log } = await debugRequest(f, "save");
-  assert.ok(log.events.some(e => e.event === "menu-return-missing" && e.ordinal === 2));
-  assert.equal(log.events.at(-1).reason, "confirmation-unverified");
 });
 
 function pageInput(document, type, trusted = true) {
