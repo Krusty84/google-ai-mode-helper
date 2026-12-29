@@ -3467,3 +3467,147 @@ test("Expansion alone cannot authorize a pre-existing hidden menu", async () => 
   assert.ok((await f.call("delete", { id: "c", pinned: false })).error);
   assert.deepEqual(f.log, ["menu:c"]);
 });
+
+for (const effect of ["hide", "mask", "remove", "show list"]) {
+  test("Startup protects a draft during sidebar expansion — " + effect, async () => {
+    const f = fixture({ href: "https://www.google.com/" });
+    const panel = f.list.parentElement.parentElement;
+    panel.remove();
+    f.document.body.insertAdjacentHTML("beforeend", '<textarea name="q">unsent</textarea>' +
+      '<div data-lhsb="rail"><button data-lhsb="open"></button></div>');
+    const editor = f.document.querySelector("textarea");
+    f.document.querySelector('[data-lhsb="open"]').onclick = () => {
+      f.log.push("expand");
+      if (effect === "hide") editor.hidden = true;
+      if (effect === "mask") editor.setAttribute("aria-hidden", "true");
+      if (effect === "remove") editor.remove();
+      if (effect === "show list") f.document.body.append(panel);
+    };
+    const visits = [];
+    const view = await popup({ navigate: target => visits.push(target) }, f);
+    assert.deepEqual(visits, []);
+    if (effect === "show list") {
+      assert.equal(view.boxes().length, 3);
+      assert.deepEqual(f.log, ["expand", "menu:a", "close:a"]);
+    } else {
+      assert.match(view.get("status").textContent, /Save or clear/);
+      assert.deepEqual(f.log, ["expand"]);
+    }
+  });
+}
+
+for (const change of ["draft", "history", "dialog"]) {
+  test("Startup rechecks a late " + change + " after the tab query", async () => {
+    const f = fixture({ href: "https://www.google.com/" });
+    const panel = f.list.parentElement.parentElement;
+    panel.remove();
+    let queries = 0;
+    const visits = [];
+    const view = await popup({
+      activeTab() {
+        if (++queries !== 2) return;
+        if (change === "history") f.document.body.append(panel);
+        if (change === "draft") f.document.body.insertAdjacentHTML("beforeend", "<textarea>draft</textarea>");
+        if (change === "dialog") f.document.body.insertAdjacentHTML("beforeend", '<div role="dialog"></div>');
+      },
+      navigate: target => visits.push(target)
+    }, f);
+    assert.deepEqual(visits, []);
+    assert.equal(view.boxes().length, change === "history" ? 3 : 0);
+    if (change === "draft") assert.match(view.get("status").textContent, /Save or clear/);
+  });
+}
+
+for (const state of ["busy panel", "outer spinner", "unmarked list"]) {
+  test("Startup waits for slow first rows — " + state, async () => {
+    let shown = false;
+    const f = loadFixture(now => {
+      if (now < 4700 || shown) return;
+      shown = true;
+      panel.removeAttribute("aria-busy");
+      panel.replaceChildren(inner);
+      f.list.append(...rows);
+    });
+    Object.assign(f.context.AIM_CONFIG.ms, { poll: 100, panel: 3000 });
+    f.location.href = "https://www.google.com/";
+    const inner = f.list.parentElement, panel = inner.parentElement;
+    const rows = [...f.list.children];
+    f.list.replaceChildren();
+    if (state === "busy panel") panel.setAttribute("aria-busy", "true");
+    if (state === "outer spinner") panel.innerHTML = '<div role="progressbar"></div>';
+    const view = await popup({}, f);
+    assert.equal(view.boxes().length, 3, view.get("status").textContent);
+    view.choose(0);
+    assert.equal(view.get("review").disabled, false);
+    assert.deepEqual(f.log, ["menu:a", "close:a"]);
+  });
+}
+
+test("Startup reads available rows while the next page is loading", async () => {
+  const f = fixture();
+  f.list.insertAdjacentHTML("beforeend", '<li><span role="progressbar"></span></li>');
+  const view = await popup({}, f);
+  assert.equal(view.boxes().length, 3);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+test("Startup reports a stuck history loader without leaving or declaring an empty list", async () => {
+  const f = loadFixture();
+  f.location.href = "https://www.google.com/";
+  f.context.AIM_CONFIG.ms.poll = 100;
+  f.list.parentElement.parentElement.innerHTML = '<div role="progressbar"></div>';
+  const visits = [];
+  const view = await popup({ navigate: target => visits.push(target) }, f);
+  assert.deepEqual(visits, []);
+  assert.match(view.get("status").textContent, /still loading/);
+  assert.deepEqual(f.log, []);
+});
+
+test("Startup opens an explicitly collapsed nested view with no list once", async () => {
+  const f = fixture();
+  const inner = f.list.parentElement;
+  f.list.remove();
+  const button = f.document.createElement("button");
+  button.setAttribute("aria-controls", inner.parentElement.id);
+  button.setAttribute("aria-expanded", "false");
+  button.onclick = () => { f.log.push("expand"); inner.append(f.list); };
+  f.document.body.append(button);
+  assert.equal((await popup({}, f)).boxes().length, 3);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a"]);
+});
+
+test("Startup can enter AI Mode after Load all and a same-document change to search", async () => {
+  const f = fixture();
+  await f.call("load");
+  assert.equal((await waitForJob(f)).done, 3);
+  f.location.href = "https://www.google.com/search?q=radio";
+  f.list.parentElement.parentElement.remove();
+  let page = f;
+  const visits = [];
+  const view = await popup({
+    currentPage: () => page,
+    activeTab: () => ({ id: 12, url: page.location.href, status: "complete" }),
+    navigate(href) { visits.push(href); page = fixture({ href }); }
+  }, f);
+  assert.deepEqual(visits, ["https://www.google.com/webhp?aep=11"]);
+  assert.equal(view.boxes().length, 3);
+});
+
+for (const kind of ["delete", "export"]) {
+  test("Startup preserves the last " + kind + " report on a page without history", async () => {
+    const f = await popup({}, exportFixture());
+    f.choose(0);
+    if (kind === "delete") f.get("review").click();
+    await f.get(kind === "delete" ? "confirm" : "export").onclick();
+    const before = (await f.call("report")).batch;
+    assert.equal(before.kind, kind);
+    assert.equal(before.running, false);
+    f.location.href = "https://www.google.com/";
+    f.list.parentElement.parentElement.remove();
+    f.main.replaceChildren();
+    const visits = [];
+    await popup({ navigate: target => visits.push(target) }, f);
+    assert.deepEqual(visits, []);
+    assert.deepEqual((await f.call("report")).batch, before);
+  });
+}

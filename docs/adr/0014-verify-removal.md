@@ -34,9 +34,9 @@ New rows can appear during verification. If the open chat was the only row, a ne
 | Symbol | File | Type | Lines |
 |---|---|---|---|
 | `deleteSnapshot` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:144](../../extension/googleAiModeProcessor.js#L144) |
-| `reconcile` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:934](../../extension/googleAiModeProcessor.js#L934) |
-| `checkReturns` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:941](../../extension/googleAiModeProcessor.js#L941) |
-| `executeBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1159](../../extension/googleAiModeProcessor.js#L1159) |
+| `reconcile` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:961](../../extension/googleAiModeProcessor.js#L961) |
+| `checkReturns` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:968](../../extension/googleAiModeProcessor.js#L968) |
+| `executeBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1186](../../extension/googleAiModeProcessor.js#L1186) |
 
 ## Implementation Commit
 

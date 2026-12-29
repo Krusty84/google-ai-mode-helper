@@ -33,8 +33,8 @@ The page still processes the input. A command that the script already sent can f
 
 | Symbol | File | Type | Lines |
 |---|---|---|---|
-| `processThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:700](../../extension/googleAiModeProcessor.js#L700) |
-| `runThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:724](../../extension/googleAiModeProcessor.js#L724) |
+| `processThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:727](../../extension/googleAiModeProcessor.js#L727) |
+| `runThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:751](../../extension/googleAiModeProcessor.js#L751) |
 
 ## Implementation Commit
 

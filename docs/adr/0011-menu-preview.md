@@ -33,7 +33,7 @@ A failed check disables deletion. Export can still work. A list refresh does not
 
 | Symbol | File | Type | Lines |
 |---|---|---|---|
-| `refresh` | `extension/main.js` | function | [extension/main.js:312](../../extension/main.js#L312) |
+| `refresh` | `extension/main.js` | function | [extension/main.js:315](../../extension/main.js#L315) |
 | `checkMenu` | `extension/main.js` | function | [extension/main.js:249](../../extension/main.js#L249) |
 | `useChatMenu` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:427](../../extension/googleAiModeProcessor.js#L427) |
 

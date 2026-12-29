@@ -34,9 +34,9 @@ Closing the popup clears an unconfirmed selection. A `pagehide` event invalidate
 | Symbol | File | Type | Lines |
 |---|---|---|---|
 | `monitor` | `extension/main.js` | function | [extension/main.js:178](../../extension/main.js#L178) |
-| `startBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1205](../../extension/googleAiModeProcessor.js#L1205) |
-| `executeBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1159](../../extension/googleAiModeProcessor.js#L1159) |
-| `progress` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:947](../../extension/googleAiModeProcessor.js#L947) |
+| `startBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1232](../../extension/googleAiModeProcessor.js#L1232) |
+| `executeBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1186](../../extension/googleAiModeProcessor.js#L1186) |
+| `progress` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:974](../../extension/googleAiModeProcessor.js#L974) |
 
 ## Implementation Commit
 

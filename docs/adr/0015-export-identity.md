@@ -34,7 +34,7 @@ Identical questions and answers can cause the extension to skip a chat. In simul
 | Symbol | File | Type | Lines |
 |---|---|---|---|
 | `activeIds` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:154](../../extension/googleAiModeProcessor.js#L154) |
-| `readChat` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1046](../../extension/googleAiModeProcessor.js#L1046) |
+| `readChat` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1073](../../extension/googleAiModeProcessor.js#L1073) |
 | `previousChat` | `extension/googleAiModeExport.js` | function | [extension/googleAiModeExport.js:147](../../extension/googleAiModeExport.js#L147) |
 | `read` | `extension/googleAiModeExport.js` | function | [extension/googleAiModeExport.js:166](../../extension/googleAiModeExport.js#L166) |
 

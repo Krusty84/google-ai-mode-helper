@@ -289,6 +289,9 @@ async function initialScan() {
   if (current?.id !== tabId || current.url !== source.url || current.pendingUrl || current.status === "loading") {
     throw new Error("The page changed. Reopen the popup.");
   }
+  // The user may have typed or the history may have appeared during the tab query.
+  const verified = await request("verifyEntry", { href: source.url });
+  if (!verified.needsEntry) return verified;
   status("Opening Google AI Mode…");
   await browser.tabs.update(tabId, { url: target.href });
   const deadline = Date.now() + AIM_CONFIG.ms.navigation;

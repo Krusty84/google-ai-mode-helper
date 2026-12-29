@@ -35,8 +35,8 @@ A change to the open chat between review and confirmation can stop the batch.
 |---|---|---|---|
 | `activeIds` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:154](../../extension/googleAiModeProcessor.js#L154) |
 | `activeChatId` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:162](../../extension/googleAiModeProcessor.js#L162) |
-| `startBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1205](../../extension/googleAiModeProcessor.js#L1205) |
-| `withoutThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:679](../../extension/googleAiModeProcessor.js#L679) |
+| `startBatch` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1232](../../extension/googleAiModeProcessor.js#L1232) |
+| `withoutThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:706](../../extension/googleAiModeProcessor.js#L706) |
 
 ## Implementation Commit
 
