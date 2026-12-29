@@ -35,7 +35,7 @@ A title change alone no longer stops deletion. The list, filter and export still
 |---|---|---|---|
 | `deleteTarget` | `extension/main.js` | constant | [extension/main.js:247](../../extension/main.js#L247) |
 | `identity` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:107](../../extension/googleAiModeProcessor.js#L107) |
-| `selection` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1148](../../extension/googleAiModeProcessor.js#L1148) |
+| `selection` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1191](../../extension/googleAiModeProcessor.js#L1191) |
 | `selectedThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:134](../../extension/googleAiModeProcessor.js#L134) |
 
 ## Implementation Commit

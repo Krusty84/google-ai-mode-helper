@@ -255,21 +255,67 @@ async function checkMenu(thread) {
   menuReady = true;
 }
 
+function entryURL(href) {
+  const source = new URL(href);
+  const params = source.searchParams;
+  const target = new URL(AIM_CONFIG.entry, source.origin);
+  // Keep the selected account. Never forward a search, thread ID or tracking parameters.
+  if ((source.pathname === target.pathname && params.get("aep") === target.searchParams.get("aep")) || params.has("mtid") ||
+      (params.has(AIM_CONFIG.mode.parameter) && params.get("q"))) return;
+  const accounts = params.getAll("authuser");
+  if (accounts.length > 1) return;
+  if (accounts.length) target.searchParams.set("authuser", accounts[0]);
+  return target;
+}
+
+function installProcessor() {
+  return browser.scripting.executeScript({
+    target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
+  });
+}
+
+async function initialScan() {
+  const activeTab = async () => (await browser.tabs.query({ active: true, currentWindow: true }))[0];
+  const source = await activeTab();
+  if (!isAimURL(source?.url)) throw new Error(AIM_CONFIG.openAiMode);
+  tabId = source.id;
+  const target = entryURL(source.url);
+  await installProcessor();
+  const result = await request("scan", { opening: true, allowEntry: !!target });
+  if (!target || !result.needsEntry) return result;
+
+  // A slow sidebar check must never replace a different page or tab.
+  const current = await activeTab();
+  if (current?.id !== tabId || current.url !== source.url || current.pendingUrl || current.status === "loading") {
+    throw new Error("The page changed. Reopen the popup.");
+  }
+  status("Opening Google AI Mode…");
+  await browser.tabs.update(tabId, { url: target.href });
+  const deadline = Date.now() + AIM_CONFIG.ms.navigation;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, AIM_CONFIG.ms.poll));
+    const tab = await activeTab();
+    if (tab?.id !== tabId) break;
+    if ((tab.status && tab.status !== "complete") || tab.pendingUrl || tab.url === source.url) continue;
+    if (!isAimURL(tab.url)) break;
+    const next = new URL(tab.url);
+    if (next.origin !== target.origin || next.searchParams.has("mtid") || next.searchParams.get("q") ||
+        next.searchParams.get("authuser") !== target.searchParams.get("authuser")) break;
+    // A navigation replaces the content script. Never request a second navigation.
+    try { await installProcessor(); }
+    catch { break; } // Some browsers revoke activeTab on navigation.
+    return request("scan", { opening: true });
+  }
+  throw new Error("Reopen the extension on the Google AI Mode tab to read history.");
+}
+
 async function refresh(opening) {
   mode = "scan";
   render();
   status("Loading chat history…");
   let response;
   try {
-    if (opening) {
-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (!isAimURL(tab?.url)) throw new Error(AIM_CONFIG.openAiMode);
-      tabId = tab.id;
-      await browser.scripting.executeScript({
-        target: { tabId }, files: ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]
-      });
-    }
-    response = await request("scan", { opening });
+    response = opening ? await initialScan() : await request("scan", { opening });
     if (response.batch?.running) response = await monitor(response.batch);
     filter.value = "";
     updateStar();

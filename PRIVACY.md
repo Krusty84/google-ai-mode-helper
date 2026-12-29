@@ -20,3 +20,8 @@ It does not sync these filters between devices. To remove a saved filter, click 
 
 The extension uses the controls on the Google page to load history, open chats for export, and delete selected chats.
 Google processes these requests. Deletion starts only after you confirm it and continues if you close the popup.
+
+If the history panel is missing, the extension can open AI Mode in the same Google tab.
+Before it changes the page, it checks visible search fields and text editors for unsent text.
+This check runs in your browser. The extension does not save or submit the text.
+The new address keeps the Google account selector, if present. It omits the search query.

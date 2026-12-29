@@ -33,8 +33,8 @@ The export can skip a chat and continue. If only one of several selected chats s
 
 | Symbol | File | Type | Lines |
 |---|---|---|---|
-| `start` | `extension/main.js` | function | [extension/main.js:297](../../extension/main.js#L297) |
-| `exportChats` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1097](../../extension/googleAiModeProcessor.js#L1097) |
+| `start` | `extension/main.js` | function | [extension/main.js:343](../../extension/main.js#L343) |
+| `exportChats` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:1140](../../extension/googleAiModeProcessor.js#L1140) |
 | `markdown` | `extension/googleAiModeExport.js` | function | [extension/googleAiModeExport.js:47](../../extension/googleAiModeExport.js#L47) |
 | `download` | `extension/googleAiModeExport.js` | function | [extension/googleAiModeExport.js:190](../../extension/googleAiModeExport.js#L190) |
 

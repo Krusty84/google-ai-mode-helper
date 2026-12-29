@@ -617,6 +617,13 @@
     }
   }
 
+  // The outer container may appear before the list exists or while it is
+  // collapsed. A visible list with zero chats is already open.
+  function collapsedShell(root) {
+    return root?.id === c.panelId &&
+      !all(root, [c.panel, c.historyList, c.row, c.thread].join(", ")).some(visible);
+  }
+
   function expandHistory(opening = false) {
     // At popup startup Google may create the history panel only after the click.
     const button = only(all(document, c.historyButtons(opening)).filter(el => {
@@ -626,10 +633,46 @@
         return el.getAttribute("aria-expanded") !== "true" && (opening || document.querySelector(c.panel));
       }
       const target = document.getElementById(id);
-      return target ? target.matches(c.panel) && !visible(target) : id === c.panelId;
+      return target ? target.matches(c.panel) && (!visible(target) || (opening && collapsedShell(target))) : id === c.panelId;
     }));
     if (!button) return false;
     press(button);
+    return true;
+  }
+
+  function canLeavePage(href) {
+    if (batch || document.hidden || dialogs().length || location.href !== href) return false;
+    if (all(document, c.session + ", " + c.turn).some(visible) || activeIds().size) return false;
+    // Never submit a query or discard an edit to the current search.
+    const query = new URL(href).searchParams.get("q") || "";
+    const edited = all(document, 'textarea, input[name="q"], input[type="search"], [contenteditable]:not([contenteditable="false"])').some(el => {
+      if (!visible(el)) return false;
+      const value = el.value ?? el.textContent ?? "";
+      return el.getAttribute("name") === "q" ? value !== query : !!value.trim();
+    });
+    if (edited) fail("Save or clear the text on the Google page before opening AI Mode.");
+    return true;
+  }
+
+  async function openHistory(allowEntry) {
+    const href = location.href;
+    const current = () => {
+      const root = findPanel();
+      return collapsedShell(root) ? null : root;
+    };
+    // Stop looking for a button after one click, even if the sidebar loads slowly.
+    const found = await wait(() => current() || (!document.hidden && !dialogs().length && expandHistory(true)),
+      c.ms.panel);
+    const root = found && await wait(current, c.ms.sidebar);
+    if (!root) {
+      if (allowEntry && canLeavePage(href)) return false;
+      mismatch(found ? "Google did not show the AI Mode history panel." :
+        "Could not find the Google AI Mode history panel or its button.");
+    }
+    await wait(() => {
+      const panel = current();
+      return panel && all(panel, c.thread).some(thread => visible(thread) && threadId(thread));
+    }, c.ms.panel);
     return true;
   }
 
@@ -1213,14 +1256,7 @@
       if (message.op === "more") return { rows: await more() };
       if (message.op !== "scan") fail("Unknown command.");
       if (message.opening && !document.hidden && !dialogs().length) {
-        // Stop looking for a button after one click, even if the sidebar loads slowly.
-        await wait(() => findPanel() || (!document.hidden && !dialogs().length && expandHistory(true)),
-          c.ms.panel, "Could not find the Google AI Mode history panel or its button.", mismatch);
-        await wait(findPanel, c.ms.sidebar, "Google did not show the AI Mode history panel.", mismatch);
-        await wait(() => {
-          const root = findPanel();
-          if (root) return all(root, c.thread).some(thread => visible(thread) && threadId(thread));
-        }, c.ms.panel);
+        if (!await openHistory(message.allowEntry)) return { needsEntry: true };
       }
       const root = panel();
       const rows = snapshot(root);

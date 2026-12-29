@@ -45,8 +45,8 @@ Each TestFlight build is available for up to 90 days. You cannot install the Saf
 
 ## How to use
 
-1. Open [Google AI Mode](https://www.google.com/search?udm=50). You can start without an open chat.
-2. Open **Google AI Mode Helper** from the toolbar or the Extensions menu. Wait for the history list. The extension can open the sidebar for you.
+1. Start on the [Google home page](https://www.google.com/), a standard Google results page, or [Google AI Mode](https://www.google.com/search?udm=50).
+2. Open **Google AI Mode Helper** from the toolbar or the Extensions menu. The extension can open the sidebar. If it cannot find the history panel, it can open AI Mode in the same tab without submitting your search.
 3. Select **Load all** to load more chats. Select **Stop** to interrupt loading. After a timeout, select **Load all** again.
 
 In Firefox, select **Pin to Toolbar** in the extension menu to add the toolbar button.
@@ -90,6 +90,8 @@ If a dialog stays open, cancel it and check the history before you try again.
 
 ### If the history list or Delete is unavailable
 
+- If the popup closes or loses access when AI Mode opens, reopen the extension in that tab.
+- If the extension detects a draft or an open chat, it stays on the page. Save your draft or restore the original search before you try again.
 - If the list is missing, open the history panel in Google and reopen the popup.
 - If a chat menu stays open, tap outside it or press **Esc** in the Google tab. Then reopen the popup.
 - If the extension shows a page warning, check for updates. You can still try **Export MD** if **Delete** is unavailable.

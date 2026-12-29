@@ -461,11 +461,16 @@ async function popup(opts = {}, f = fixture(opts)) {
   const copy = opts.json ? value => JSON.parse(JSON.stringify(value)) : structuredClone;
   const browser = {
     tabs: {
-      query: async () => [{ id: 12, url: f.location.href }],
+      query: async () => [opts.activeTab?.() ?? { id: 12, url: f.location.href, status: "complete" }],
+      update: async (id, { url }) => {
+        assert.equal(id, 12);
+        assert.ok(opts.navigate, "Unexpected navigation");
+        return opts.navigate(url);
+      },
       sendMessage: async (id, msg, options) => {
         assert.equal(id, 12);
         assert.equal(options.frameId, 0);
-        return copy(await f.handle(copy(msg)));
+        return copy(await (opts.currentPage?.() || f).handle(copy(msg)));
       }
     },
     scripting: {
@@ -476,6 +481,7 @@ async function popup(opts = {}, f = fixture(opts)) {
           return;
         }
         assert.deepEqual(Array.from(files), ["googleAiModeConfig.js", "googleAiModeCommands.js", "googleAiModeProcessor.js"]);
+        opts.onInstall?.();
       }
     }
   };
@@ -484,6 +490,8 @@ async function popup(opts = {}, f = fixture(opts)) {
   const ctx = vm.createContext({ document, browser, URL, setTimeout, localStorage });
   vm.runInContext(config, ctx);
   ctx.AIM_CONFIG.ms.progress = 2;
+  ctx.AIM_CONFIG.ms.poll = 1;
+  ctx.AIM_CONFIG.ms.navigation = 90;
   const opened = vm.runInContext(file("main.js"), ctx);
   if (!opts.observe) await opened;
   const get = id => document.getElementById(id);
@@ -1162,7 +1170,7 @@ test("Two possible sidebar buttons without a panel block the click", async () =>
   assert.deepEqual(f.log, []);
 });
 
-test("A home page without AI Mode history can open the sidebar but cannot delete", async () => {
+test("A home page sidebar without history gets one empty AI Mode visit and cannot delete", async () => {
   const f = fixture({ href: "https://www.google.com/" });
   f.list.parentElement.parentElement.remove();
   f.document.body.insertAdjacentHTML("beforeend", '<div data-lhsb="rail"><button data-lhsb="open" aria-label="Open sidebar"></button>' +
@@ -1172,13 +1180,144 @@ test("A home page without AI Mode history can open the sidebar but cannot delete
     '<button data-lhsb="new" aria-label="New chat"></button></div>' +
     '<button aria-controls="unrelated" aria-expanded="false"></button>');
   f.document.body.addEventListener("click", e => f.log.push(e.target.getAttribute("data-lhsb")));
-  const view = await popup({}, f);
+  const visits = [];
+  const view = await popup({ navigate(target) {
+    visits.push(target);
+    f.location.href = target;
+    f.document.querySelector('[data-lhsb="rail"]').remove();
+  } }, f);
+  assert.deepEqual(visits, ["https://www.google.com/webhp?aep=11"]);
   assert.equal(view.get("review").disabled, true);
   assert.equal(view.boxes().length, 0);
   assert.equal(view.get("status").textContent, pageChanged);
-  assert.match(f.warnings[0], /Google did not show the AI Mode history panel/);
+  assert.match(f.warnings[0], /history panel or its button/);
   assert.deepEqual(f.log, ["open"]);
 });
+
+for (const [source, target] of [
+  ["https://www.google.com/", "https://www.google.com/webhp?aep=11"],
+  ["https://www.google.com/webhp?hl=fr", "https://www.google.com/webhp?aep=11"],
+  ["https://www.google.co.uk/search?q=radio&authuser=2&extra=secret", "https://www.google.co.uk/webhp?aep=11&authuser=2"],
+  ["https://google.com/search?udm=50", "https://google.com/webhp?aep=11"]
+]) test("Start history in the same tab from " + source, async () => {
+  const first = fixture({ href: source }), second = fixture({ href: target });
+  first.list.parentElement.parentElement.remove();
+  first.document.body.insertAdjacentHTML("beforeend", '<input name="q"><button>AI Mode</button>');
+  first.document.querySelector("input").value = new URL(source).searchParams.get("q") || "";
+  first.document.body.addEventListener("click", () => first.log.push("wrong"));
+  const visits = [], installs = [];
+  let page = first, loading = false;
+  const v = await popup({
+    json: true,
+    currentPage: () => page,
+    activeTab: () => ({ id: 12, url: page.location.href, status: loading ? "loading" : "complete" }),
+    navigate(next) {
+      visits.push(next);
+      loading = true;
+      setTimeout(() => { page = second; loading = false; }, 5);
+    },
+    onInstall: () => installs.push(page.location.href)
+  }, first);
+  assert.deepEqual(visits, [target]);
+  assert.deepEqual(installs, [source, target]);
+  assert.equal(v.boxes().length, 3, v.get("status").textContent);
+  assert.ok(v.boxes().every(box => !box.checked));
+  assert.deepEqual(first.log, []);
+  assert.deepEqual(second.log, ["menu:a", "close:a"]);
+  v.choose(0);
+  assert.equal(v.get("review").disabled, false);
+  second.list.parentElement.parentElement.remove();
+  await v.get("refresh").onclick();
+  assert.equal(visits.length, 1);
+  assert.equal(v.boxes().length, 0);
+});
+
+for (const state of ["hidden", "not created"]) test("Open the AI Mode list in place when it is " + state, async () => {
+  const f = fixture({ href: "https://www.google.com/webhp?aep=11" });
+  const inner = f.list.parentElement;
+  const outer = inner.parentElement;
+  if (state === "hidden") inner.hidden = true;
+  else inner.remove();
+  const expand = f.document.createElement("button");
+  expand.setAttribute("aria-controls", outer.id);
+  expand.setAttribute("aria-expanded", "false");
+  expand.onclick = () => {
+    f.log.push("expand");
+    setTimeout(() => { inner.hidden = false; outer.append(inner); }, 5);
+  };
+  f.document.body.append(expand);
+  const v = await popup({}, f);
+  assert.deepEqual(f.log, ["expand", "menu:a", "close:a"]);
+  assert.equal(v.boxes().length, 3);
+});
+
+test("A visible empty list is not a reason to toggle the panel or navigate", async () => {
+  const f = fixture({ href: "https://www.google.com/" });
+  const outer = f.list.parentElement.parentElement;
+  f.list.replaceChildren();
+  outer.replaceChildren(f.list);
+  const expand = f.document.createElement("button");
+  expand.setAttribute("aria-controls", outer.id);
+  expand.setAttribute("aria-expanded", "false");
+  expand.onclick = () => f.log.push("wrong");
+  f.document.body.append(expand);
+  const v = await popup({}, f);
+  assert.match(v.get("status").textContent, /No chats found/);
+  assert.deepEqual(f.log, []);
+});
+
+for (const [name, change] of [
+  ["an unsent query", f => f.document.body.insertAdjacentHTML("beforeend", '<input name="q" value="draft">')],
+  ["an edited search", f => {
+    f.location.href += "search?q=original";
+    f.document.body.insertAdjacentHTML("beforeend", '<textarea name="q">changed</textarea>');
+  }],
+  ["a draft in the editor", f => f.document.body.insertAdjacentHTML("beforeend", '<div contenteditable>draft</div>')],
+  ["a live conversation", f => f.document.body.insertAdjacentHTML("beforeend", '<main data-session-thread-id="chat"></main>')],
+  ["an active thread", f => { f.location.href += "?mtid=chat"; }],
+  ["the AI Mode entry page", f => { f.location.href += "webhp?aep=11"; }],
+  ["an open dialog", f => f.document.body.insertAdjacentHTML("beforeend", '<div role="dialog"></div>')],
+  ["a hidden tab", f => { f.document.hidden = true; }]
+]) test("No startup navigation with " + name, async () => {
+  const f = fixture({ href: "https://www.google.com/" });
+  f.list.parentElement.parentElement.remove();
+  change(f);
+  const visits = [];
+  const v = await popup({ navigate: target => visits.push(target) }, f);
+  assert.deepEqual(visits, []);
+  assert.equal(v.get("review").disabled, true);
+  assert.equal(v.boxes().length, 0);
+});
+
+for (const fault of ["tab switch", "new page", "lost access", "script denied", "other host", "different account", "timeout"]) {
+  test("Stop safely on " + fault + " during startup", async () => {
+    const f = fixture({ href: "https://www.google.com/" });
+    f.list.parentElement.parentElement.remove();
+    let queries = 0, installs = 0, visits = 0;
+    const v = await popup({
+      activeTab() {
+        const tab = { id: 12, url: f.location.href, status: "complete" };
+        if (++queries > 1 && fault === "tab switch") tab.id = 42;
+        if (queries > 1 && fault === "new page") tab.url += "?q=other";
+        if (visits && fault === "lost access") delete tab.url;
+        if (visits && fault === "other host") tab.url = "https://www.google.de/webhp?aep=11";
+        if (visits && fault === "different account") tab.url += "&authuser=1";
+        if (visits && fault === "timeout") tab.status = "loading";
+        return tab;
+      },
+      navigate(target) { visits++; f.location.href = target; },
+      onInstall() {
+        if (visits && fault === "script denied") throw new Error("Access denied");
+        installs++;
+      }
+    }, f);
+    assert.equal(visits, ["tab switch", "new page"].includes(fault) ? 0 : 1);
+    assert.equal(installs, 1);
+    assert.match(v.get("status").textContent, /Reopen/);
+    assert.equal(v.get("review").disabled, true);
+    assert.deepEqual(f.log, []);
+  });
+}
 
 test("Only opening the popup can expand a sidebar without a history panel", async () => {
   const f = fixture();

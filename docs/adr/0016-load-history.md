@@ -33,9 +33,9 @@ The loader stops if a previous ID disappears. The user can stop loading or try a
 
 | Symbol | File | Type | Lines |
 |---|---|---|---|
-| `historyLoading` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:926](../../extension/googleAiModeProcessor.js#L926) |
-| `historyScroller` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:934](../../extension/googleAiModeProcessor.js#L934) |
-| `loadHistory` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:941](../../extension/googleAiModeProcessor.js#L941) |
+| `historyLoading` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:969](../../extension/googleAiModeProcessor.js#L969) |
+| `historyScroller` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:977](../../extension/googleAiModeProcessor.js#L977) |
+| `loadHistory` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:984](../../extension/googleAiModeProcessor.js#L984) |
 
 ## Implementation Commit
 

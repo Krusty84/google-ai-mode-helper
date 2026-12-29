@@ -26,11 +26,13 @@ globalThis.AIM_CONFIG = {
   paths: ["/search", "/search/"],
   startPaths: ["/", "/webhp"],
   mode: { parameter: "udm", value: "50" },
+  entry: "/webhp?aep=11",
   openAiMode: "Open Google AI Mode.",
   pageChanged: "Google AI Mode may have changed. Please check for extension updates.",
 
   panel: '[data-xid="aim-threads-view"], #aim-lhs-panel-threads-view-container',
   panelId: "aim-lhs-panel-threads-view-container",
+  historyList: '[data-xid="threads-list-root"]',
   expand: ':is(button, [role="button"])[aria-controls][aria-expanded="false"]',
   sidebar: '[data-xid="m3fCN"]',
   openSidebar: 'button[jsname="JIu0P"]:not([aria-controls])',
@@ -82,7 +84,7 @@ globalThis.AIM_CONFIG = {
 
   ms: {
     poll: 100, scroll: 150, progress: 350, panel: 3000, sidebar: 6000, trigger: 2500, menu: 3000, dialog: 4500, removal: 12000,
-    menuReady: 120, confirmReady: 250, settle: 1600, load: 1000, chat: 20000, chatReady: 1400
+    menuReady: 120, confirmReady: 250, settle: 1600, load: 1000, chat: 20000, chatReady: 1400, navigation: 15000
   },
   loading: { quietMs: 8000, timeoutMs: 30000 }
 };

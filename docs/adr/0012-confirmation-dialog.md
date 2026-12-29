@@ -34,7 +34,7 @@ A dialog without a chat ID can remain ambiguous. In simulations, the script miss
 | Symbol | File | Type | Lines |
 |---|---|---|---|
 | `watchConfirmation` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:276](../../extension/googleAiModeProcessor.js#L276) |
-| `runThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:681](../../extension/googleAiModeProcessor.js#L681) |
+| `runThread` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:724](../../extension/googleAiModeProcessor.js#L724) |
 
 ## Implementation Commit
 

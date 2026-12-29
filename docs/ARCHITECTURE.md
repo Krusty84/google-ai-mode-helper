@@ -26,12 +26,12 @@ left to right direction
 actor User
 rectangle "Browser" {
   rectangle "Google AI Mode Helper" as Helper
-  rectangle "Google AI Mode page" as Page
+  rectangle "Google home, search or AI Mode page" as Page
 }
 cloud "Google" as Google
 folder "Local downloads" as Files
 User --> Helper : Select chats and confirm actions
-Helper --> Page : Operate page controls
+Helper --> Page : Open AI Mode or operate page controls
 Page --> Helper : History and messages
 Page <--> Google : Page requests and responses
 Helper --> Files : Markdown or ZIP
@@ -58,7 +58,7 @@ Deleting a chat leaves downloaded files on the device. [PRIVACY.md:13](../PRIVAC
 
 The popup and the content script each load a copy of `googleAiModeConfig.js`.
 In the tab, `googleAiModeCommands.js` adds the command labels and the list of blocked commands to `AIM_CONFIG`.
-[extension/main.html:8](../extension/main.html#L8) [extension/main.js:268](../extension/main.js#L268) [extension/googleAiModeCommands.js:6](../extension/googleAiModeCommands.js#L6)
+[extension/main.html:8](../extension/main.html#L8) [extension/main.js:273](../extension/main.js#L273) [extension/googleAiModeCommands.js:6](../extension/googleAiModeCommands.js#L6)
 
 ```plantuml
 @startuml
@@ -76,9 +76,9 @@ package "Google tab" {
   rectangle "Page DOM" as DOM
 }
 View -- Popup
-Popup ..> PopupConfig : URL and timing
+Popup ..> PopupConfig : Entry URL and timing
 Popup --> Processor : Requests
-Processor --> Popup : Rows and progress
+Processor --> Popup : Rows, progress or entry request
 Commands --> TabConfig : Add labels
 Processor ..> TabConfig : Selectors and limits
 Processor --> DOM : Read, observe and click
@@ -91,48 +91,51 @@ Exporter ..> Zip : Multiple chats
 `main.js` sends requests to frame 0 on the `google-ai-mode-helper-v1` channel.
 The processor handles requests and controls the batch.
 The popup loads the export script on demand. It loads JSZip only for multiple selections.
-[extension/main.js:141](../extension/main.js#L141) [extension/googleAiModeProcessor.js:1181](../extension/googleAiModeProcessor.js#L1181) [extension/main.js:311](../extension/main.js#L311)
+[extension/main.js:141](../extension/main.js#L141) [extension/googleAiModeProcessor.js:1224](../extension/googleAiModeProcessor.js#L1224) [extension/main.js:357](../extension/main.js#L357)
 
 ## Startup and execution
 
-1. **Open the popup.** `refresh(true)` checks the active tab URL. It loads the configuration, command labels and processor in that order. The processor prevents duplicate installation. [extension/main.js:396](../extension/main.js#L396) [extension/main.js:265](../extension/main.js#L265) [extension/googleAiModeProcessor.js:8](../extension/googleAiModeProcessor.js#L8)
-2. **Scan the tab.** If a batch is running, `scan` returns its progress. Otherwise, the initial scan can open the sidebar once and wait for the history panel and rows. [extension/googleAiModeProcessor.js:1189](../extension/googleAiModeProcessor.js#L1189) [extension/googleAiModeProcessor.js:1215](../extension/googleAiModeProcessor.js#L1215)
-3. **Check the first menu.** If the scan returns rows, the opening popup requests `preview` for the first chat. The script stops before the delete command. A failed preview disables deletion. Export can still work. [extension/main.js:277](../extension/main.js#L277) [docs/adr/0011-menu-preview.md:26](adr/0011-menu-preview.md?plain=1#L26)
+1. **Open the popup.** `initialScan()` checks the active tab URL. It loads the configuration, command labels, and processor in that order. The processor prevents duplicate installation. A running batch returns its progress. [extension/main.js:277](../extension/main.js#L277) [extension/main.js:273](../extension/main.js#L273) [extension/googleAiModeProcessor.js:8](../extension/googleAiModeProcessor.js#L8) [extension/googleAiModeProcessor.js:1232](../extension/googleAiModeProcessor.js#L1232)
+2. **Find the history.** `openHistory()` can click one sidebar button once. An outer container alone does not identify an open list. A visible empty list is valid. [extension/googleAiModeProcessor.js:622](../extension/googleAiModeProcessor.js#L622) [extension/googleAiModeProcessor.js:657](../extension/googleAiModeProcessor.js#L657) [tests/googleAiModeHistory.test.mjs:1254](../tests/googleAiModeHistory.test.mjs#L1254)
+3. **Check the page.** If the panel is missing, `canLeavePage()` checks for a batch, a hidden tab, a dialog, a URL change, or an active chat. Any of these conditions prevents navigation. The processor also checks visible editors for drafts. It compares the search field with `q` in the URL. [extension/googleAiModeProcessor.js:643](../extension/googleAiModeProcessor.js#L643) [tests/googleAiModeHistory.test.mjs:1269](../tests/googleAiModeHistory.test.mjs#L1269)
+4. **Open AI Mode once.** If the processor returns `needsEntry`, the popup checks the tab ID, URL, and loading state again. It opens `/webhp?aep=11` on the same origin. It copies only `authuser` from the original URL. [extension/googleAiModeProcessor.js:1259](../extension/googleAiModeProcessor.js#L1259) [extension/main.js:258](../extension/main.js#L258) [extension/main.js:288](../extension/main.js#L288) [extension/googleAiModeConfig.js:29](../extension/googleAiModeConfig.js#L29)
+5. **Check the destination.** The popup waits up to 15 seconds. It checks the active tab, origin, account selector, and URL parameters before it reinstalls the processor. Neither the second scan nor **Refresh list** can request another navigation. [extension/googleAiModeConfig.js:87](../extension/googleAiModeConfig.js#L87) [extension/main.js:294](../extension/main.js#L294) [extension/main.js:307](../extension/main.js#L307) [extension/main.js:318](../extension/main.js#L318)
+6. **Check the first menu.** If the initial scan returns rows, the popup requests `preview` for the first chat. The script stops before the delete command. A failed preview disables deletion. Export can still work. [extension/main.js:323](../extension/main.js#L323) [docs/adr/0011-menu-preview.md:26](adr/0011-menu-preview.md?plain=1#L26)
 
-The popup can then start one of three operations. [extension/googleAiModeProcessor.js:1162](../extension/googleAiModeProcessor.js#L1162)
+The popup can then start one of three operations. [extension/googleAiModeProcessor.js:1205](../extension/googleAiModeProcessor.js#L1205)
 
 | Request | Processing in the tab | Source |
 | --- | --- | --- |
-| `load` | Track chat IDs. Click **Show more** once between increases in the ID count, or scroll to the bottom. Stop if an earlier ID disappears. | [extension/googleAiModeProcessor.js:955](../extension/googleAiModeProcessor.js#L955) [extension/googleAiModeProcessor.js:970](../extension/googleAiModeProcessor.js#L970) |
-| `export` | The processor checks the row ID and title. It opens the chat if necessary and checks visible session IDs. It skips a failed chat if the page remains valid. | [extension/googleAiModeProcessor.js:1015](../extension/googleAiModeProcessor.js#L1015) [extension/googleAiModeProcessor.js:1033](../extension/googleAiModeProcessor.js#L1033) [extension/googleAiModeProcessor.js:1097](../extension/googleAiModeProcessor.js#L1097) |
-| `start` | After user confirmation, check the selection and active chat ID. Process each deletion in sequence. Stop the batch on an error. | [extension/main.js:315](../extension/main.js#L315) [extension/googleAiModeProcessor.js:1167](../extension/googleAiModeProcessor.js#L1167) [extension/googleAiModeProcessor.js:1123](../extension/googleAiModeProcessor.js#L1123) |
+| `load` | Track chat IDs. Click **Show more** once between increases in the ID count, or scroll to the bottom. Stop if an earlier ID disappears. | [extension/googleAiModeProcessor.js:998](../extension/googleAiModeProcessor.js#L998) [extension/googleAiModeProcessor.js:1013](../extension/googleAiModeProcessor.js#L1013) |
+| `export` | The processor checks the row ID and title. It opens the chat if necessary and checks visible session IDs. It skips a failed chat if the page remains valid. | [extension/googleAiModeProcessor.js:1058](../extension/googleAiModeProcessor.js#L1058) [extension/googleAiModeProcessor.js:1076](../extension/googleAiModeProcessor.js#L1076) [extension/googleAiModeProcessor.js:1140](../extension/googleAiModeProcessor.js#L1140) |
+| `start` | After user confirmation, check the selection and active chat ID. Process each deletion in sequence. Stop the batch on an error. | [extension/main.js:361](../extension/main.js#L361) [extension/googleAiModeProcessor.js:1210](../extension/googleAiModeProcessor.js#L1210) [extension/googleAiModeProcessor.js:1166](../extension/googleAiModeProcessor.js#L1166) |
 
 **Deletion checks**
 
-1. **Find the row.** The processor can scroll again if the row moves out of view. It checks the unique thread ID and pin state again. It requires one menu button in the matching `actions-button-<thread ID>` element. [extension/googleAiModeProcessor.js:708](../extension/googleAiModeProcessor.js#L708) [extension/googleAiModeProcessor.js:746](../extension/googleAiModeProcessor.js#L746) [extension/googleAiModeProcessor.js:377](../extension/googleAiModeProcessor.js#L377)
+1. **Find the row.** The processor can scroll again if the row moves out of view. It checks the unique thread ID and pin state again. It requires one menu button in the matching `actions-button-<thread ID>` element. [extension/googleAiModeProcessor.js:751](../extension/googleAiModeProcessor.js#L751) [extension/googleAiModeProcessor.js:789](../extension/googleAiModeProcessor.js#L789) [extension/googleAiModeProcessor.js:377](../extension/googleAiModeProcessor.js#L377)
 2. **Identify the menu.** A lost or changed ID reference stops deletion. Without a direct link, the processor checks `aria-labelledby`, the menu location, or the same menu node after a move. Expansion alone requires a new menu and no other expanded chat control. A previously hidden menu fails this check. [extension/googleAiModeProcessor.js:477](../extension/googleAiModeProcessor.js#L477) [extension/googleAiModeProcessor.js:503](../extension/googleAiModeProcessor.js#L503) [extension/googleAiModeProcessor.js:515](../extension/googleAiModeProcessor.js#L515)
 3. **Check the command.** The processor requires one `data-id="deleteButton"` marker on the command or its wrapper. It waits for the menu to stop moving and checks the visible command again. Before it sends the command, it can close only the menu that it can still identify. [extension/googleAiModeProcessor.js:538](../extension/googleAiModeProcessor.js#L538) [extension/googleAiModeProcessor.js:566](../extension/googleAiModeProcessor.js#L566) [extension/googleAiModeProcessor.js:597](../extension/googleAiModeProcessor.js#L597)
 4. **Check the dialog.** If a dialog opens, the processor rejects a known origin in another row or action container. A move through a shared container preserves that conflict. For a shared dialog, the same menu must return to its original container and disappear. The dialog must leave the panel and have focus. The panel must be hidden or inert. [extension/googleAiModeProcessor.js:283](../extension/googleAiModeProcessor.js#L283) [extension/googleAiModeProcessor.js:314](../extension/googleAiModeProcessor.js#L314) [extension/googleAiModeProcessor.js:360](../extension/googleAiModeProcessor.js#L360)
-5. **Confirm once.** The processor checks the dialog and the same single-chat button again before the click. It does not repeat a delete or confirmation click. [extension/googleAiModeProcessor.js:586](../extension/googleAiModeProcessor.js#L586) [extension/googleAiModeProcessor.js:832](../extension/googleAiModeProcessor.js#L832) [extension/googleAiModeProcessor.js:847](../extension/googleAiModeProcessor.js#L847)
+5. **Confirm once.** The processor checks the dialog and the same single-chat button again before the click. It does not repeat a delete or confirmation click. [extension/googleAiModeProcessor.js:586](../extension/googleAiModeProcessor.js#L586) [extension/googleAiModeProcessor.js:875](../extension/googleAiModeProcessor.js#L875) [extension/googleAiModeProcessor.js:890](../extension/googleAiModeProcessor.js#L890)
 
 ## Data and state
 
 | Owner | Data and lifetime | Source |
 | --- | --- | --- |
 | Popup | A scan returns `id`, `title` and `pinned` for each row. Closing the popup clears an unconfirmed selection. | [extension/googleAiModeProcessor.js:140](../extension/googleAiModeProcessor.js#L140) [PRIVACY.md:16](../PRIVACY.md?plain=1#L16) |
-| Google tab | The content script keeps the batch ID, counters, stop flag and errors. A `pagehide` event invalidates a running batch. | [extension/googleAiModeProcessor.js:1171](../extension/googleAiModeProcessor.js#L1171) [extension/googleAiModeProcessor.js:920](../extension/googleAiModeProcessor.js#L920) |
-| Browser profile | `localStorage` keeps the full text of favorite filters under `favoriteFilters`. The extension does not synchronize them across devices. | [extension/main.js:338](../extension/main.js#L338) [docs/adr/0008-local-filters.md:26](adr/0008-local-filters.md?plain=1#L26) |
+| Google tab | The content script keeps the batch ID, counters, stop flag and errors. A `pagehide` event invalidates a running batch. | [extension/googleAiModeProcessor.js:1214](../extension/googleAiModeProcessor.js#L1214) [extension/googleAiModeProcessor.js:963](../extension/googleAiModeProcessor.js#L963) |
+| Browser profile | `localStorage` keeps the full text of favorite filters under `favoriteFilters`. The extension does not synchronize them across devices. | [extension/main.js:384](../extension/main.js#L384) [docs/adr/0008-local-filters.md:26](adr/0008-local-filters.md?plain=1#L26) |
 | Local files | One chat produces a Markdown file. For multiple chats, the script puts successful exports in a ZIP file. Sequence numbers distinguish duplicate titles. | [extension/googleAiModeExport.js:190](../extension/googleAiModeExport.js#L190) [docs/adr/0004-local-export.md:18](adr/0004-local-export.md?plain=1#L18) |
 
 **Select all** adds only matching unpinned chats. The review list includes selected chats that the filter hides.
 The popup sends only `id` and `pinned` for each deletion target. It sends `activeId` separately.
-[extension/main.js:352](../extension/main.js#L352) [extension/main.js:365](../extension/main.js#L365) [extension/main.js:316](../extension/main.js#L316) [tests/googleAiModeHistory.test.mjs:3050](../tests/googleAiModeHistory.test.mjs#L3050)
+[extension/main.js:398](../extension/main.js#L398) [extension/main.js:411](../extension/main.js#L411) [extension/main.js:362](../extension/main.js#L362) [tests/googleAiModeHistory.test.mjs:3189](../tests/googleAiModeHistory.test.mjs#L3189)
 
 The popup requests `report` until the batch ends, then requests `scan`.
 A `stop` request must match the running batch ID. During export or deletion, the script finishes the current chat first.
 If a removed row returns, the processor corrects the count and stops the running deletion batch.
 After the batch ends, a report or scan can still correct the count until the next batch starts in that tab.
-[extension/main.js:192](../extension/main.js#L192) [extension/googleAiModeProcessor.js:1183](../extension/googleAiModeProcessor.js#L1183) [tests/googleAiModeHistory.test.mjs:1436](../tests/googleAiModeHistory.test.mjs#L1436) [extension/googleAiModeProcessor.js:1127](../extension/googleAiModeProcessor.js#L1127) [extension/googleAiModeProcessor.js:904](../extension/googleAiModeProcessor.js#L904)
+[extension/main.js:192](../extension/main.js#L192) [extension/googleAiModeProcessor.js:1226](../extension/googleAiModeProcessor.js#L1226) [tests/googleAiModeHistory.test.mjs:1575](../tests/googleAiModeHistory.test.mjs#L1575) [extension/googleAiModeProcessor.js:1170](../extension/googleAiModeProcessor.js#L1170) [extension/googleAiModeProcessor.js:947](../extension/googleAiModeProcessor.js#L947)
 
 ## Key design decisions
 
@@ -140,8 +143,8 @@ After the batch ends, a report or scan can still correct the count until the nex
 - **Observe DOM changes and use a timer.** The observer detects changes to nodes and attributes. The timer also covers CSS transitions. [extension/googleAiModeProcessor.js:213](../extension/googleAiModeProcessor.js#L213) [docs/adr/0003-dom-waits.md:18](adr/0003-dom-waits.md?plain=1#L18)
 - **Identify deletion targets by ID.** Titles can repeat or change. The processor checks `data-thread-id` and pin state. It checks the visible delete command independently of the title and `aria-label`. [docs/adr/0009-delete-by-id.md:18](adr/0009-delete-by-id.md?plain=1#L18) [extension/googleAiModeProcessor.js:191](../extension/googleAiModeProcessor.js#L191)
 - **Delete the open chat last.** A page reload during its removal cannot interrupt earlier deletions. [docs/adr/0007-active-chat-last.md:18](adr/0007-active-chat-last.md?plain=1#L18)
-- **Verify the remaining history.** A row can disappear when Google unloads part of the list. The processor checks the remaining IDs and pin states before counting a removal. It rejects replacement rows if the open chat was the only row. [docs/adr/0014-verify-removal.md:14](adr/0014-verify-removal.md?plain=1#L14) [extension/googleAiModeProcessor.js:1130](../extension/googleAiModeProcessor.js#L1130)
-- **Compare messages during export.** Google can change the session ID before it replaces an answer. `previousChat()` records the messages before navigation. The processor checks for old answers. It waits for the Markdown to stay unchanged for 1.4 seconds. [extension/googleAiModeExport.js:147](../extension/googleAiModeExport.js#L147) [extension/googleAiModeProcessor.js:1082](../extension/googleAiModeProcessor.js#L1082) [extension/googleAiModeConfig.js:85](../extension/googleAiModeConfig.js#L85) [tests/googleAiModeHistory.test.mjs:782](../tests/googleAiModeHistory.test.mjs#L782)
+- **Verify the remaining history.** A row can disappear when Google unloads part of the list. The processor checks the remaining IDs and pin states before counting a removal. It rejects replacement rows if the open chat was the only row. [docs/adr/0014-verify-removal.md:14](adr/0014-verify-removal.md?plain=1#L14) [extension/googleAiModeProcessor.js:1173](../extension/googleAiModeProcessor.js#L1173)
+- **Compare messages during export.** Google can change the session ID before it replaces an answer. `previousChat()` records the messages before navigation. The processor checks for old answers. It waits for the Markdown to stay unchanged for 1.4 seconds. [extension/googleAiModeExport.js:147](../extension/googleAiModeExport.js#L147) [extension/googleAiModeProcessor.js:1125](../extension/googleAiModeProcessor.js#L1125) [extension/googleAiModeConfig.js:87](../extension/googleAiModeConfig.js#L87) [tests/googleAiModeHistory.test.mjs:790](../tests/googleAiModeHistory.test.mjs#L790)
 - **Limit diagnostics.** Console warnings use fixed messages and command flags. The packages exclude the event recorder. [docs/adr/0017-diagnostic-data.md:18](adr/0017-diagnostic-data.md?plain=1#L18) [tests/build.test.mjs:19](../tests/build.test.mjs#L19)
 
 ## External dependencies and integrations
@@ -197,31 +200,33 @@ These warnings omit chat titles, IDs, messages, and URLs.
 
 Reproduce the change in the test page. Update the selectors in `googleAiModeConfig.js` and the command labels in `googleAiModeCommands.js` as necessary.
 Use stable attributes and roles. Avoid generated CSS classes and fixed nesting levels.
-[tests/googleAiModeHistory.test.mjs:26](../tests/googleAiModeHistory.test.mjs#L26) [extension/googleAiModeConfig.js:32](../extension/googleAiModeConfig.js#L32) [extension/googleAiModeCommands.js:6](../extension/googleAiModeCommands.js#L6)
+[tests/googleAiModeHistory.test.mjs:26](../tests/googleAiModeHistory.test.mjs#L26) [extension/googleAiModeConfig.js:33](../extension/googleAiModeConfig.js#L33) [extension/googleAiModeCommands.js:6](../extension/googleAiModeCommands.js#L6)
 
 | Configuration fields | What to check | Source |
 | --- | --- | --- |
-| `origins`, `paths`, `startPaths`, `mode` | Start pages can show history. Chat links require a search path. | [extension/googleAiModeProcessor.js:1059](../extension/googleAiModeProcessor.js#L1059) |
-| `panel`, `panelId`, `expand`, `sidebar`, `openSidebar`, `openRail` | The sidebar button can appear before the panel. | [extension/googleAiModeProcessor.js:620](../extension/googleAiModeProcessor.js#L620) |
+| `origins`, `paths`, `startPaths`, `mode` | Start pages can show history. Chat links require a search path. | [extension/googleAiModeProcessor.js:1102](../extension/googleAiModeProcessor.js#L1102) |
+| `entry` | Check the AI Mode path and the account selector. | [extension/googleAiModeConfig.js:29](../extension/googleAiModeConfig.js#L29) [extension/main.js:258](../extension/main.js#L258) |
+| `panel`, `panelId`, `historyList`, `expand`, `sidebar`, `openSidebar`, `openRail` | The sidebar button can appear before the panel. | [extension/googleAiModeProcessor.js:627](../extension/googleAiModeProcessor.js#L627) |
 | `thread`, `row`, `attributes.id`, `title`, `fullTitleAttributes` | Each chat needs a unique ID. A list item is optional. Deletion does not require a title. | [extension/googleAiModeProcessor.js:59](../extension/googleAiModeProcessor.js#L59) [extension/googleAiModeProcessor.js:107](../extension/googleAiModeProcessor.js#L107) |
-| `activeThread`, `session`, `conversation`, `pending` | Check the active chat, message area, and loading indicators. | [extension/googleAiModeConfig.js:44](../extension/googleAiModeConfig.js#L44) |
-| `turn`, `prompt`, `answer`, `sources` | Check each question, answer, and source link. | [extension/googleAiModeConfig.js:47](../extension/googleAiModeConfig.js#L47) |
+| `activeThread`, `session`, `conversation`, `pending` | Check the active chat, message area, and loading indicators. | [extension/googleAiModeConfig.js:46](../extension/googleAiModeConfig.js#L46) |
+| `turn`, `prompt`, `answer`, `sources` | Check each question, answer, and source link. | [extension/googleAiModeConfig.js:49](../extension/googleAiModeConfig.js#L49) |
 | `pin`, `pinExclude` | Exclude icons inside buttons from the pin check. | [extension/googleAiModeProcessor.js:111](../extension/googleAiModeProcessor.js#L111) |
 | `trigger`, `actionPrefix`, `control` | Find one button for the exact action container ID. | [extension/googleAiModeProcessor.js:377](../extension/googleAiModeProcessor.js#L377) |
 | `menu`, `menuItem`, `attributes.controls`, `linked` | Check that `aria-controls` or `aria-owns` identifies one menu. | [extension/googleAiModeProcessor.js:496](../extension/googleAiModeProcessor.js#L496) |
 | `popupMenu`, `popupItem`, `deleteMarker` | Without a link, require one newly visible `role="menu"` and one marked `role="menuitem"`. Check ownership separately. | [extension/googleAiModeProcessor.js:488](../extension/googleAiModeProcessor.js#L488) [extension/googleAiModeProcessor.js:542](../extension/googleAiModeProcessor.js#L542) |
 | `decorative`, `icon`, `iconWords` | Exclude icon text from the command label. | [extension/googleAiModeProcessor.js:173](../extension/googleAiModeProcessor.js#L173) |
-| `dialog`, `confirm` | Find the confirmation dialog and its button. | [extension/googleAiModeProcessor.js:821](../extension/googleAiModeProcessor.js#L821) |
+| `dialog`, `confirm` | Find the confirmation dialog and its button. | [extension/googleAiModeProcessor.js:864](../extension/googleAiModeProcessor.js#L864) |
 | `deleteLabels`, `blockedLabels` | Match visible commands for one chat. Reject bulk commands. | [extension/googleAiModeCommands.js:7](../extension/googleAiModeCommands.js#L7) [extension/googleAiModeCommands.js:33](../extension/googleAiModeCommands.js#L33) |
 | `attributes.label`, `more`, `moreLabels` | For history loading, check both visible text and the accessible label when present. | [extension/googleAiModeProcessor.js:199](../extension/googleAiModeProcessor.js#L199) [extension/googleAiModeCommands.js:48](../extension/googleAiModeCommands.js#L48) |
-| `hidden`, `disabled` | Check whether controls are visible and available. | [extension/googleAiModeConfig.js:79](../extension/googleAiModeConfig.js#L79) |
-| `ms`, `loading` | Check polling intervals, quiet periods, and timeouts in milliseconds. | [extension/googleAiModeConfig.js:83](../extension/googleAiModeConfig.js#L83) |
+| `hidden`, `disabled` | Check whether controls are visible and available. | [extension/googleAiModeConfig.js:81](../extension/googleAiModeConfig.js#L81) |
+| `ms`, `loading` | Check polling intervals, quiet periods, and timeouts in milliseconds. | [extension/googleAiModeConfig.js:85](../extension/googleAiModeConfig.js#L85) |
 
 ## Known constraints
 
-- **Page access.** The extension checks `/`, `/webhp`, `/search` and `/search/` on configured Google domains. If present, `udm` must occur once and equal `50`. The scan also requires a visible history panel. [extension/googleAiModeConfig.js:26](../extension/googleAiModeConfig.js#L26) [extension/googleAiModeConfig.js:96](../extension/googleAiModeConfig.js#L96) [extension/googleAiModeProcessor.js:51](../extension/googleAiModeProcessor.js#L51)
-- **Loading.** If scrolling stalls at the bottom, the processor scrolls up and back down once per page. New IDs, a loading indicator, or a load button reset the eight-second wait. Only new IDs reset the 30-second timeout. [extension/googleAiModeProcessor.js:987](../extension/googleAiModeProcessor.js#L987) [extension/googleAiModeConfig.js:87](../extension/googleAiModeConfig.js#L87) [docs/adr/0016-load-history.md:14](adr/0016-load-history.md?plain=1#L14)
-- **Interruption.** Trusted input on the Google page stops further automatic deletion clicks. A command that the script already sent can finish. [extension/googleAiModeProcessor.js:661](../extension/googleAiModeProcessor.js#L661) [docs/adr/0013-page-input.md:26](adr/0013-page-input.md?plain=1#L26)
-- **Removal.** The removal check must pass for 1.6 seconds, or 3.2 seconds for the final removal. The extension cannot verify the server state. [extension/googleAiModeConfig.js:85](../extension/googleAiModeConfig.js#L85) [extension/googleAiModeProcessor.js:858](../extension/googleAiModeProcessor.js#L858) [docs/adr/0014-verify-removal.md:26](adr/0014-verify-removal.md?plain=1#L26)
+- **Page access.** The extension checks `/`, `/webhp`, `/search` and `/search/` on configured Google domains. If present, `udm` must occur once and equal `50`. The scan needs a visible history panel to read chats. [extension/googleAiModeConfig.js:26](../extension/googleAiModeConfig.js#L26) [extension/googleAiModeConfig.js:98](../extension/googleAiModeConfig.js#L98) [extension/googleAiModeProcessor.js:51](../extension/googleAiModeProcessor.js#L51)
+- **Startup navigation.** The popup skips navigation on the entry page, with `mtid`, with multiple `authuser` values, or with both `udm` and a nonempty query. If the browser revokes tab access, the user must reopen the extension. [extension/main.js:263](../extension/main.js#L263) [extension/main.js:305](../extension/main.js#L305) [tests/googleAiModeHistory.test.mjs:1292](../tests/googleAiModeHistory.test.mjs#L1292)
+- **Loading.** If scrolling stalls at the bottom, the processor scrolls up and back down once per page. New IDs, a loading indicator, or a load button reset the eight-second wait. Only new IDs reset the 30-second timeout. [extension/googleAiModeProcessor.js:1030](../extension/googleAiModeProcessor.js#L1030) [extension/googleAiModeConfig.js:89](../extension/googleAiModeConfig.js#L89) [docs/adr/0016-load-history.md:14](adr/0016-load-history.md?plain=1#L14)
+- **Interruption.** Trusted input on the Google page stops further automatic deletion clicks. A command that the script already sent can finish. [extension/googleAiModeProcessor.js:704](../extension/googleAiModeProcessor.js#L704) [docs/adr/0013-page-input.md:26](adr/0013-page-input.md?plain=1#L26)
+- **Removal.** The removal check must pass for 1.6 seconds, or 3.2 seconds for the final removal. The extension cannot verify the server state. [extension/googleAiModeConfig.js:87](../extension/googleAiModeConfig.js#L87) [extension/googleAiModeProcessor.js:901](../extension/googleAiModeProcessor.js#L901) [docs/adr/0014-verify-removal.md:26](adr/0014-verify-removal.md?plain=1#L26)
 - **Menu and dialog ownership.** In simulations, the script accepted a menu whose `jsowner` identified another chat. It also missed a conflicting session ID on a parent element outside the panel. [docs/adr/0010-menu-ownership.md:26](adr/0010-menu-ownership.md?plain=1#L26) [docs/adr/0012-confirmation-dialog.md:26](adr/0012-confirmation-dialog.md?plain=1#L26)
 - **Export.** Identical questions and answers can cause the script to skip a chat. In simulations without a session ID, the export included another chat. Hidden source links could also enter the file. [docs/adr/0015-export-identity.md:26](adr/0015-export-identity.md?plain=1#L26)

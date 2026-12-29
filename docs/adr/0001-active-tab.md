@@ -27,15 +27,17 @@ The extension needs access to the current tab. Changes to the page structure can
 
 ## Implementation
 
-`refresh()` checks the URL and loads the scripts. `expandHistory()` can open the sidebar before Google creates the panel. `findPanel()` checks for one visible panel.
+`refresh()` calls `initialScan()` when the popup opens. `initialScan()` checks the URL and calls `installProcessor()`. `expandHistory()` can open the sidebar before Google creates the panel. `findPanel()` checks for one visible panel.
 
 ## Related Symbols
 
 | Symbol | File | Type | Lines |
 |---|---|---|---|
-| `refresh` | `extension/main.js` | function | [extension/main.js:258](../../extension/main.js#L258) |
+| `refresh` | `extension/main.js` | function | [extension/main.js:312](../../extension/main.js#L312) |
+| `initialScan` | `extension/main.js` | function | [extension/main.js:277](../../extension/main.js#L277) |
+| `installProcessor` | `extension/main.js` | function | [extension/main.js:271](../../extension/main.js#L271) |
 | `findPanel` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:46](../../extension/googleAiModeProcessor.js#L46) |
-| `expandHistory` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:620](../../extension/googleAiModeProcessor.js#L620) |
+| `expandHistory` | `extension/googleAiModeProcessor.js` | function | [extension/googleAiModeProcessor.js:627](../../extension/googleAiModeProcessor.js#L627) |
 
 ## Implementation Commit
 
