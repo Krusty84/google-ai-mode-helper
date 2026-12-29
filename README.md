@@ -1,147 +1,98 @@
-# google-ai-mode-helper
+# Google AI Mode Helper
 
 Save Google AI Mode chats as Markdown files or delete selected chats in Firefox, Chrome, or Safari.
 
 ## What Is This?
 
-Google AI Mode Helper works with the history panel in Google AI Mode.
-It reads the active tab when you open the extension.
+Google AI Mode Helper is a browser extension. It reads the chat history in the active Google tab.
+The extension saves files on your device. If you delete a chat in Google, you keep the downloaded copy.
+
+See the [privacy policy](PRIVACY.md). For [build and test instructions](docs/ARCHITECTURE.md#external-dependencies-and-integrations) and technical details, see [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Features
 
-- Load more chats and filter them by title.
+- Load more chats, search by title, and save favorite filters.
 - Select individual chats, a range, or all unpinned chats that match the filter.
 - Save one chat as a Markdown file or several chats in a ZIP file.
-- Delete selected chats after confirmation.
+- Review the full selection before you delete chats.
+
+## Who is it for?
+
+Use this extension if you want to keep local copies of Google AI Mode chats or remove several chats from your history.
 
 ## How to install
 
 ### Firefox 140 or later on a computer
 
-1. Download the Firefox ZIP file from [GitHub Releases](https://github.com/Krusty84/google-ai-mode-helper/releases) or build the extension.
+1. Download the Firefox ZIP file from [GitHub Releases](https://github.com/Krusty84/google-ai-mode-helper/releases).
 2. Open `about:debugging#/runtime/this-firefox`. Select **Load Temporary Add-on**.
-3. Select the ZIP file or `dist/firefox/manifest.json`. Repeat this step after a browser restart.
+3. Select the ZIP file. Repeat steps 2 and 3 after each browser restart.
 
 ### Chrome 148 or later on a computer
 
-1. Download the Chrome ZIP file from [GitHub Releases](https://github.com/Krusty84/google-ai-mode-helper/releases) and extract it. For a local build, use `dist/chrome/`.
+1. Download the Chrome ZIP file from [GitHub Releases](https://github.com/Krusty84/google-ai-mode-helper/releases) and extract it.
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. Select **Load unpacked**. Select the folder that contains `manifest.json`.
 4. Keep this folder. To update the extension, replace its files and select **Reload** in Chrome.
 
-### Current stable Safari on Mac and iPad
+### Safari on Mac and iPad
 
-1. Accept the TestFlight invitation on each device. Install the app for that device.
+1. Use the current stable version of Safari. Accept the TestFlight invitation on each device and install the app.
 2. On Mac, open **Safari > Settings > Extensions**. On iPad, open **Settings > Apps > Safari > Extensions**.
 3. Enable **Google AI Mode Helper**. Allow access to the Google AI Mode tab when Safari asks.
 
-The Safari ZIP file is for App Store Connect. Install the app from TestFlight on the iPad.
-Each TestFlight build is available for up to 90 days.
-
-## How to build and test
-
-Use Node.js 22.13 or later in the 22.x series, or Node.js 24 or later. Use npm 8 or later.
-
-```sh
-npm ci
-npm run build
-npm run lint
-npm test
-```
-
-The build creates `dist/firefox/`, `dist/chrome/`, and `dist/safari/`. It also creates a ZIP file for each browser and a source ZIP file.
-Use `npm start` to build and start Firefox. After a change to the source files, run `npm run build` again.
-
-To prepare the Safari builds, use the [Safari Web Extension Packager](https://developer.apple.com/documentation/safariservices/packaging-and-distributing-safari-web-extensions-with-app-store-connect).
-You need an Apple Developer Program membership and access to the app in App Store Connect.
-Select macOS and iOS for the app. The iOS build includes iPadOS.
-Upload `dist/google-ai-mode-helper-safari-<version>.zip`. Check the build reports and device requirements. Add both builds to TestFlight.
-
-On each browser, check the history list, search, selection, and cancellation. Use disposable chats for deletion tests.
-Save one chat, then save two chats with the same title. Close and reopen the popup during export.
-Open the Markdown file and check both files in the ZIP archive. On iPad, test touch input in both orientations and check the downloads in Files.
+Each TestFlight build is available for up to 90 days. You cannot install the Safari ZIP file directly.
 
 ## How to use
 
-1. Open [Google AI Mode](https://www.google.com/search?udm=50). You can start without a question or an open chat.
-2. Open **Google AI Mode Helper** from the browser toolbar or the Extensions menu. The extension can open the sidebar automatically, even on the Google home page.
-3. Wait for the history list. If the extension cannot find the button, open the panel and reopen the extension. To load more chats, click **Load all**.
-4. Use **Search by title** to filter the list. For duplicate titles, check the chat contents in Google and compare the row order.
-5. Select a chat. To select a range with a keyboard, hold **Shift** and click the last chat in the range. On iPad, tap each chat that you want.
-6. Check the number of selected chats. The selection includes chats hidden by the filter.
+1. Open [Google AI Mode](https://www.google.com/search?udm=50). You can start without an open chat.
+2. Open **Google AI Mode Helper** from the toolbar or the Extensions menu. Wait for the history list. The extension can open the sidebar for you.
+3. Select **Load all** to load more chats. Select **Stop** to interrupt loading. After a timeout, select **Load all** again.
 
-### Load more chats
+In Firefox, select **Pin to Toolbar** in the extension menu to add the toolbar button.
+If available, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup.
 
-**Load all** continues while new chat IDs appear. If the list stalls, it scrolls up slightly and returns to the bottom once.
-It stops after eight seconds without new IDs, a loading indicator or a **Show more** button.
-If Google keeps showing the indicator or button for 30 seconds without adding chats, the extension reports a timeout.
-Click **Load all** again to continue. Use **Stop** to interrupt loading.
-If Google replaces existing IDs during loading, check the list again.
+### Select chats
+
+1. Use **Search by title** to filter the list. If two chats have the same title, check their contents and order in Google.
+2. Select individual chats. For a range, select the first chat, then hold **Shift** and click the last chat. On iPad, tap each chat.
+3. To add all matching unpinned chats, use **Select all**. Select pinned chats individually.
+4. Check the count on **Export MD** or **Delete**. **The selection includes chats that the filter hides.**
+
+Clear the **Select all** checkbox to clear the entire selection and keep the filter.
+**Refresh list** clears the filter and the selection. Closing the popup also clears an unconfirmed selection.
 
 ### Save a title filter
 
-1. Type a word or phrase in **Search by title**. Click **☆** to save it as a tag below the field.
-2. Click a tag to replace the current filter. For a phrase, the tag shows the first word and an ellipsis. Move the pointer over the tag to see the full phrase.
-3. To remove a favorite, click its tag and then click **★**. The filter stays in the field.
+1. Enter a word or phrase in **Search by title**. Select **☆** to save it on this device.
+2. Select a saved tag to apply the filter. For a phrase, the tag shows the first word and an ellipsis. Move the pointer over the tag to see the full phrase.
+3. To remove a favorite, select its tag and then **★**. The filter stays in the field.
 
 ### Save selected chats
 
-1. Click **Export MD**. The extension opens each selected chat in the current Google AI Mode tab.
-2. Keep the tab open. Do not change chats or reload the page during the export. You can close the extension window and open it again to check progress.
-3. Check the download and the result in the extension window. **Stop** ends the export after the current chat.
+1. Select **Export MD**. Keep the Google tab open. Do not change chats or reload the page.
+2. Reopen the popup to check progress if necessary. **Stop** ends the export after the current chat.
+3. Check the result in the popup. Open the download and verify the contents before you share files or delete chats.
 
-For one selected chat, the browser downloads a `.md` file. For multiple selections, it downloads a ZIP file with one Markdown file per successful chat.
-If the extension cannot identify the questions and answers, it skips that chat, shows an error, and continues the export.
-When switching chats, Google can change the session ID before it replaces the messages.
-The extension waits for the previous answer to change. It can skip a chat if the same question and answer appear in both chats.
+For one chat, you get a Markdown file. For multiple chats, you get a ZIP file with one file per successful export.
+The extension can skip a chat if it cannot identify the messages or if two chats have identical questions and answers.
 
 ### Delete selected chats
 
-1. Click **Delete**. Check the full list, including chats hidden by the filter.
-   If you select the open chat, the extension puts it last in the list and deletes it last.
-2. Click **Delete permanently** only if you want to delete every listed chat. **You cannot undo deletion.**
+1. Select **Delete**. Check the full list, including pinned and hidden chats. The extension deletes the open chat last if it can identify it.
+2. Select **Back** to change the selection. Select **Delete permanently** to delete every listed chat. **You cannot undo deletion.**
+3. Leave the Google tab open. Closing the popup does not stop deletion. To stop after the current chat, select **Stop**.
+4. Select **Refresh list** to check the history after deletion.
 
-Leave the Google page alone while deletion runs. Clicking, tapping, using the mouse wheel or pressing a key
-on that page stops further automatic clicks. The page still receives your input. A deletion already sent
-can finish. If a dialog remains open, cancel it and check the history before starting again.
+A click, tap, mouse wheel movement, or key press on the Google page stops further automatic clicks.
+The page still receives your input. A deletion already in progress can finish.
+If a dialog stays open, cancel it and check the history before you try again.
 
-Each time you open the popup, the extension checks the page and the history panel.
-It opens the first chat menu and checks it without selecting a command.
-For each deletion the extension finds a unique `data-thread-id` and the matching `actions-button-<thread ID>`.
-It checks the pin state, menu owner and unique `data-id="deleteButton"` again before clicking.
-The visible command and confirmation must each refer to deletion of one chat.
-A missing, changed or duplicated title does not affect deletion. The list, search and Markdown export still use titles.
+### If the history list or Delete is unavailable
 
-Google can move a menu outside the history panel. The extension follows an explicit ID reference or the same menu
-node moved from the selected row. For an unlinked popup it can also verify that only the selected chat's
-menu button or its container entered the expanded state and only one new menu appeared.
-Expansion alone cannot identify a menu that was already present but hidden.
-If ownership is uncertain, it stops before sending the command.
-If the check fails, the extension shows a warning and disables deletion. You can still export chats if the history panel and messages are available.
-If the extension cannot identify a page element, it asks you to check for updates. For details, open the developer console for the Google tab.
-Look for warnings that start with `[Google AI Mode Helper]`. These warnings omit chat titles, IDs, messages, and URLs.
-If a chat menu stays open, tap outside the menu or press **Esc** on the Google tab. Open the history panel and reopen the popup.
-After you confirm deletion, the extension checks the command again for each selected chat.
-When scrolling moves a chat out of view, it can position the row again before opening its menu.
-It waits for the menu to settle. It never repeats a delete or confirmation click.
-If the command fails this check, the queue stops. The extension closes the menu only if it can still verify the menu and its owner.
-
-Google can reuse one confirmation dialog across chats. When a menu moves out of the selected row and
-the extension detects this panel flow, it watches for the same menu to return to the original action
-container and the dialog to move out of the history panel. It waits for focus inside the dialog and
-for the panel to become hidden or inert. It rechecks these conditions before clicking.
-These checks cannot establish which chat Google has assigned to a dialog without a chat ID.
-If a dialog came from another chat's row or action container, the extension stops before confirmation.
-A move through a shared container does not clear this conflict.
-
-The last deletion gets an extra settling interval. If a removed row returns, the extension stops the queue
-and corrects the count. Use **Refresh list** to check for a later return while the same deletion is still the
-last operation in this tab. The check uses the history on the page. It cannot verify Google's server state.
-
-**Select all** selects only unpinned chats that match the filter. Select pinned chats individually.
-Clear the **Select all** checkbox to remove all selections, including pinned and hidden chats. The filter stays in the field.
-A filter change keeps your selection. **Refresh list** updates the list without opening a chat menu.
-Refreshing the list or closing the popup clears an unconfirmed selection.
+- If the list is missing, open the history panel in Google and reopen the popup.
+- If a chat menu stays open, tap outside it or press **Esc** in the Google tab. Then reopen the popup.
+- If the extension shows a page warning, check for updates. You can still try **Export MD** if **Delete** is unavailable.
 
 ### Google interface languages
 
@@ -149,34 +100,3 @@ Refreshing the list or closing the popup clears an unconfirmed selection.
 - Greek, Gujarati, Hebrew, Hindi, Hungarian, Indonesian, Italian, Japanese, Kannada, Korean, Malay.
 - Malayalam, Marathi, Norwegian, Persian, Polish, Portuguese, Punjabi, Romanian, Russian, Spanish.
 - Swahili, Swedish, Tamil, Telugu, Thai, Turkish, Ukrainian, Urdu, Vietnamese.
-
-### Open the popup
-
-To add the toolbar button, open the Firefox Extensions menu. Select **Pin to Toolbar** from the **Google AI Mode Helper** menu.
-In Firefox, **Ctrl+Shift+7** (**Command+Shift+7** on macOS) opens the popup if the shortcut is available.
-
-### Update Google page selectors
-
-If Google changes the page, inspect it in the affected browser and update [the test page](tests/googleAiModeHistory.test.mjs).
-Edit selectors in [the page configuration](extension/googleAiModeConfig.js). Use stable attributes and roles. Do not use generated CSS classes or fixed nesting levels.
-Edit command labels and blocked commands in [the command list](extension/googleAiModeCommands.js).
-
-| Configuration fields | What to check |
-| --- | --- |
-| `origins`, `paths`, `startPaths`, `mode` | Check the URL and the mode parameter. The extension can read history on a start page. Chat links must use a search path. |
-| `panel`, `panelId`, `expand`, `sidebar`, `openSidebar`, `openRail` | Find the history panel. At startup, the extension can click a known sidebar button before Google creates the panel. |
-| `thread`, `title`, `fullTitleAttributes`, `attributes.id`, `row` | Find each chat by its unique `data-thread-id` in the panel. A list item is optional. Titles are optional for deletion. |
-| `activeThread`, `session`, `conversation`, `pending` | Check the active chat, its message area, and the loading indicators. |
-| `turn`, `prompt`, `answer`, `sources` | Check the question, answer, and source links for each turn. |
-| `pin`, `pinExclude` | Check the pin indicator and exclude icons inside buttons. |
-| `trigger`, `actionPrefix`, `control` | Find one menu button for the selected chat. Require one exact action control ID for that chat. |
-| `menu`, `menuItem`, `attributes.controls` | An explicit `aria-controls` or `aria-owns` reference must identify a unique menu. A broken or changed link stops deletion. |
-| `popupMenu`, `popupItem` | Without a link, require one new visible `role="menu"` and one marked `role="menuitem"` and verify the menu owner independently. |
-| `decorative`, `icon`, `iconWords` | Exclude icon text from the command label. |
-| `dialog`, `confirm` | Find the Google confirmation dialog and its button. |
-| `attributes.label`, `deleteLabels`, `more`, `moreLabels` | Use visible text for single-chat commands. History loading also accepts accessible labels. |
-| `blockedLabels` | Reject visible bulk commands. |
-| `deleteMarker` | Require `data-id="deleteButton"` on the command or its wrapper. Check the menu, marker, and command text again before the click. |
-| `hidden`, `disabled` | Check which controls are hidden or unavailable. |
-| `ms`, `loading` | Check the polling interval, quiet period and loading timeout in milliseconds. |
-
