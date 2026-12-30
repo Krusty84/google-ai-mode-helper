@@ -22,7 +22,7 @@
   }
 }
 * { box-sizing: border-box }
-[hidden], #status:empty, #list:empty, footer:empty { display: none }
+[hidden], #pageWarning:empty, #status:empty, #list:empty, footer:empty { display: none }
 body { margin: 0; width: 380px; font: 14px/1.4 system-ui, sans-serif; color: var(--text); background: var(--bg) }
 header, footer, label { display: flex; align-items: center; gap: 10px }
 header { padding: 16px 18px 12px }
@@ -51,8 +51,9 @@ label { cursor: pointer }
 #list label:has(:checked) { background: var(--selected) }
 #list span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
 #list em { font: 600 11px system-ui; color: var(--green); margin-left: auto }
-#status { font-size: 13px; color: var(--muted); padding: 12px 18px; margin: 0; overflow-wrap: anywhere; max-height: 108px; overflow-y: auto; white-space: pre-line }
-#status.warning { color: var(--red) }
+#pageWarning, #status { font-size: 13px; color: var(--muted); padding: 12px 18px; margin: 0; overflow-wrap: anywhere; max-height: 108px; overflow-y: auto; white-space: pre-line }
+#pageWarning, #status.warning { color: var(--red) }
+#pageWarning:not(:empty) + #status { padding-top: 0 }
 #status a { color: var(--green) }
 #status.loading::after {
   content: "";

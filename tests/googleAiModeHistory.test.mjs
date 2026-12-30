@@ -16,6 +16,8 @@ const commands = file("googleAiModeCommands.js");
 const driver = file("googleAiModeProcessor.js");
 const url = "https://www.google.com/search?q=radio&udm=50";
 const pageChanged = "Google AI Mode may have changed. Please check for extension updates.";
+const historyWarning = "Chat history is unavailable.\n" + pageChanged;
+const deletionWarning = "Chat deletion is disabled.\n" + pageChanged;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const row = (id, pin = false) => `<div role="listitem">
   <a data-thread-id="${id}">Одинаковое название</a>
@@ -1116,7 +1118,7 @@ test("Two controls for a collapsed history do not authorize a click", async () =
     f.document.body.append(button);
   }
   const view = await popup({}, f);
-  assert.equal(view.get("status").textContent, pageChanged);
+  assert.equal(view.get("pageWarning").textContent, historyWarning);
   assert.match(f.warnings[0], /Multiple elements/);
   assert.equal(view.get("review").disabled, true);
   assert.deepEqual(f.log, []);
@@ -1189,7 +1191,7 @@ test("A home page sidebar without history gets one empty AI Mode visit and canno
   assert.deepEqual(visits, ["https://www.google.com/webhp?aep=11"]);
   assert.equal(view.get("review").disabled, true);
   assert.equal(view.boxes().length, 0);
-  assert.equal(view.get("status").textContent, pageChanged);
+  assert.equal(view.get("pageWarning").textContent, historyWarning);
   assert.match(f.warnings[0], /history panel or its button/);
   assert.deepEqual(f.log, ["open"]);
 });
@@ -1334,7 +1336,7 @@ test("A missing history panel does not show the previous menu failure", async ()
   const f = await popup({ stuckMenu: true, maskMenu: true });
   assert.match(f.get("status").textContent, /Close the Google menu/);
   const reopened = await popup({}, f);
-  assert.equal(reopened.get("status").textContent, pageChanged);
+  assert.equal(reopened.get("pageWarning").textContent, historyWarning);
   assert.match(f.warnings.at(-1), /history panel/);
   assert.equal(reopened.get("review").disabled, true);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
@@ -1347,8 +1349,8 @@ for (const [name, opts, detail] of [
   ["a disabled command", { onOpen({menu}) { menu.lastElementChild.disabled = true; } }, /unavailable/]
 ]) test("The page check blocks deletion for " + name, async () => {
   const f = await popup(opts);
-  assert.ok(f.get("status").classList.contains("warning"));
-  assert.equal(f.get("status").textContent, pageChanged);
+  assert.ok(f.get("pageWarning").classList.contains("warning"));
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
   assert.equal(f.warnings.length, 1);
   assert.match(f.warnings[0], detail);
   assert.equal(f.get("review").disabled, true);
@@ -1372,7 +1374,7 @@ test("Only reopening the popup repeats the startup check after a failure", async
   f.choose(0);
   opts.label = "Delete all";
   const reopened = await popup({}, f);
-  assert.ok(reopened.get("status").classList.contains("warning"));
+  assert.equal(reopened.get("pageWarning").textContent, deletionWarning);
   assert.equal(reopened.boxes().length, 3);
   const { rows } = await f.call("scan");
   assert.ok((await f.call("start", rows)).error);
@@ -1381,13 +1383,15 @@ test("Only reopening the popup repeats the startup check after a failure", async
   await reopened.get("refresh").onclick();
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
   assert.equal(reopened.boxes().length, 3);
-  assert.ok(reopened.get("status").classList.contains("warning"));
+  assert.equal(reopened.get("pageWarning").textContent, deletionWarning);
   assert.equal(reopened.get("review").disabled, true);
   assert.ok(reopened.boxes().every(box => !box.disabled));
   reopened.choose(0);
   assert.equal(reopened.get("review").disabled, true);
   assert.equal(reopened.get("export").disabled, false);
+  assert.equal(reopened.get("pageWarning").textContent, deletionWarning);
   const recovered = await popup({}, f);
+  assert.equal(recovered.get("pageWarning").textContent, "");
   assert.equal(recovered.get("status").classList.contains("warning"), false);
   recovered.choose(0);
   assert.equal(recovered.get("review").disabled, false);
@@ -1422,7 +1426,7 @@ test("A successful page check cannot authorize a changed command", async () => {
   opts.label = "Delete all";
   await f.get("confirm").onclick();
   assert.ok(f.get("status").classList.contains("warning"));
-  assert.equal(f.get("status").textContent, pageChanged);
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
   assert.match(f.warnings.at(-1), /Chat menu.*Could not identify the delete command/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "close:a"]);
   assert.equal(f.list.children.length, 3);
@@ -1435,7 +1439,8 @@ test("A previous export does not hide a menu mismatch when the popup reopens", a
   await f.get("export").onclick();
   opts.label = "Delete all";
   const reopened = await popup({}, f);
-  assert.equal(reopened.get("status").textContent, "Exported 1 of 1. " + pageChanged);
+  assert.equal(reopened.get("status").textContent, "Exported 1 of 1.");
+  assert.equal(reopened.get("pageWarning").textContent, deletionWarning);
   assert.match(f.warnings[0], /Could not identify the delete command/);
   assert.equal(reopened.get("review").disabled, true);
 });
@@ -1445,7 +1450,7 @@ test("An unknown confirmation button stops deletion and logs the reason", async 
   f.selectAll();
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.equal(f.get("status").textContent, pageChanged);
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
   assert.match(f.warnings[0], /confirmation button is unavailable/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a"]);
 });
@@ -1457,7 +1462,8 @@ test("Keep the completed count if Google changes the menu during deletion", asyn
   f.selectAll();
   f.get("review").click();
   await f.get("confirm").onclick();
-  assert.equal(f.get("status").textContent, "Removed 1 of 2. " + pageChanged);
+  assert.equal(f.get("status").textContent, "Removed 1 of 2.");
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
   assert.match(f.warnings[0], /Chat menu.*did not open a menu/);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "menu:c"]);
 });
@@ -1482,8 +1488,8 @@ for (const [name, change, reason] of [
   const f = fixture();
   change(f);
   const view = await popup({ json: true }, f);
-  assert.equal(view.get("status").textContent, pageChanged);
-  assert.ok(view.get("status").classList.contains("warning"));
+  assert.equal(view.get("pageWarning").textContent, name === "a missing menu button" ? deletionWarning : historyWarning);
+  assert.ok(view.get("pageWarning").classList.contains("warning"));
   assert.equal(view.get("review").disabled, true);
   assert.equal(f.warnings.length, 1);
   assert.match(f.warnings[0], reason);
@@ -1500,6 +1506,7 @@ for (const [name, change] of [
   const view = await popup({}, f);
   assert.ok(view.get("status").classList.contains("warning"));
   assert.notEqual(view.get("status").textContent, pageChanged);
+  assert.equal(view.get("pageWarning").textContent, "");
   assert.deepEqual(f.warnings, []);
   assert.equal(view.get("review").disabled, true);
   assert.deepEqual(f.log, []);
@@ -3611,3 +3618,77 @@ for (const kind of ["delete", "export"]) {
     assert.deepEqual((await f.call("report")).batch, before);
   });
 }
+
+test("The menu warning survives selection, filtering, Load all and an independent export", async () => {
+  const options = { label: "Delete all" };
+  const f = await popup(options, exportFixture(options));
+  const notice = f.get("pageWarning");
+  const check = () => {
+    assert.equal(notice.textContent, deletionWarning);
+    assert.equal(f.get("review").disabled, true);
+  };
+  check();
+  f.choose(0);
+  check();
+  assert.equal(f.get("export").disabled, false);
+  f.selectAll();
+  check();
+  f.selectAll(false);
+  check();
+  f.get("filter").value = "missing";
+  f.get("filter").oninput();
+  assert.equal(f.get("status").textContent, "No matching chats.");
+  check();
+  f.get("filter").value = "";
+  f.get("filter").oninput();
+  check();
+  const loading = f.get("load").onclick();
+  check();
+  await loading;
+  check();
+  f.choose(0);
+  const exporting = f.get("export").onclick();
+  check();
+  await exporting;
+  check();
+  assert.equal(f.downloads.length, 1);
+  assert.match(f.get("status").textContent, /Exported 1 of 1/);
+  assert.deepEqual(f.log, ["menu:a", "close:a", "open:a"]);
+});
+
+test("The history warning clears only on a successful scan", async () => {
+  const f = fixture();
+  const panel = f.list.parentElement.parentElement;
+  panel.remove();
+  const view = await popup({}, f);
+  assert.equal(view.get("pageWarning").textContent, historyWarning);
+  const failed = view.get("refresh").onclick();
+  assert.equal(view.get("pageWarning").textContent, historyWarning);
+  await failed;
+  assert.equal(view.get("pageWarning").textContent, historyWarning);
+  f.document.body.append(panel);
+  await view.get("refresh").onclick();
+  assert.equal(view.boxes().length, 3);
+  assert.doesNotMatch(view.get("pageWarning").textContent, /history is unavailable/);
+  view.choose(0);
+  assert.equal(view.get("review").disabled, true);
+  assert.deepEqual(f.log, []);
+  const recovered = await popup({}, f);
+  assert.equal(recovered.get("pageWarning").textContent, "");
+  recovered.choose(0);
+  assert.equal(recovered.get("review").disabled, false);
+});
+
+test("A temporary panel failure cannot clear an unverified menu warning", async () => {
+  const f = await popup({ label: "Delete all" });
+  const panel = f.list.parentElement.parentElement;
+  panel.remove();
+  await f.get("refresh").onclick();
+  assert.equal(f.get("pageWarning").textContent, historyWarning);
+  f.document.body.append(panel);
+  await f.get("refresh").onclick();
+  f.choose(1);
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
+  assert.equal(f.get("review").disabled, true);
+  assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});

@@ -41,8 +41,6 @@ Use this extension if you want to keep local copies of Google AI Mode chats or r
 2. On Mac, open **Safari > Settings > Extensions**. On iPad, open **Settings > Apps > Safari > Extensions**.
 3. Enable **Google AI Mode Helper**. Allow access to the Google AI Mode tab when Safari asks.
 
-Each TestFlight build is available for up to 90 days. You cannot install the Safari ZIP file directly.
-
 ## How to use
 
 1. Start on the [Google home page](https://www.google.com/), a standard Google results page, or [Google AI Mode](https://www.google.com/search?udm=50).
@@ -97,7 +95,7 @@ If a dialog stays open, cancel it and check the history before you try again.
 - If a chat is open, the extension stays on that page.
 - If the list is missing, open the history panel in Google and reopen the popup.
 - If a chat menu stays open, tap outside it or press **Esc** in the Google tab. Then reopen the popup.
-- If the extension shows a page warning, check for updates. You can still try **Export MD** if **Delete** is unavailable.
+- A page warning identifies the unavailable function. Check for extension updates. Use **Refresh list** to read the history again. To check the deletion menu again, close and reopen the popup. Filtering or selecting chats does not dismiss the warning. You can still try **Export MD** if **Delete** is unavailable.
 
 ### Google interface languages
 

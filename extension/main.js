@@ -8,6 +8,7 @@
 const $ = id => document.getElementById(id);
 const filter = $("filter");
 const star = $("favorite");
+const pageWarning = $("pageWarning");
 const selected = new Set();
 let favorites;
 let tabId;
@@ -16,6 +17,7 @@ let activeId;
 let lastId;
 let mode = "select";
 let menuReady = false;
+let menuWarning = "";
 let queue = [];
 let stopping = false;
 let batchId = null;
@@ -196,25 +198,38 @@ async function monitor(job) {
   return request("scan");
 }
 
-function showPageWarning(job) {
+// A list refresh cannot verify the menu. Keep this notice separate from
+// progress, filter changes and the results of other operations.
+function showPageWarning(job, historyMissing) {
   menuReady = false;
-  if (job?.kind === "delete" && (job.done || job.error)) return status(resultText(job), true);
-  let result = "";
-  if (job?.kind === "export" && !job.error) result = resultText(job) + " ";
-  status(result + AIM_CONFIG.pageChanged, true);
+  if (historyMissing) {
+    pageWarning.textContent = "Chat history is unavailable.\n" + AIM_CONFIG.pageChanged;
+  } else {
+    menuWarning = "Chat deletion is disabled.\n" + AIM_CONFIG.pageChanged;
+    pageWarning.textContent = menuWarning;
+  }
+  if (job?.error === AIM_CONFIG.pageChanged) {
+    if (job.kind === "load") return status("Could not load more chats.", true);
+    if (job.kind === "export") return status("Could not export chats.", true);
+    return status(job.done ? "Removed " + job.done + " of " + job.total + "." : "", true);
+  }
+  status(job ? resultText(job) : "", !!(job?.error || job?.skipped?.length));
 }
 
 function displayScan(response) {
   activeId = response.activeId;
   update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
   if (response.error === AIM_CONFIG.pageChanged || response.batch?.error === AIM_CONFIG.pageChanged) {
-    showPageWarning(response.batch);
-  } else if (response.batch?.kind === "export") {
+    return showPageWarning(response.batch, response.error === AIM_CONFIG.pageChanged);
+  }
+  if (!response.error && response.rows) {
+    const unchecked = rows.length && !menuReady && !menuWarning;
+    pageWarning.textContent = unchecked ? "Deletion disabled. Reopen the popup to check the page." : menuWarning;
+  }
+  if (response.batch?.kind === "export") {
     const job = response.batch;
     status(resultText(job) + (response.error ? " " + response.error : ""),
       !!(job.error || job.skipped.length || response.error));
-  } else if (rows.length && !menuReady) {
-    status("Deletion disabled. Reopen the popup to check the page.", true);
   } else if (response.batch) {
     const job = response.batch;
     status(resultText(job) + (response.error ? " " + response.error : ""), !!(job.error || response.error));
@@ -253,6 +268,7 @@ async function checkMenu(thread) {
   const result = await request("preview", { thread: deleteTarget(thread) });
   if (!result.menuReady) throw new Error(result.error || "Could not check the menu.");
   menuReady = true;
+  menuWarning = "";
 }
 
 function entryURL(href) {
@@ -335,7 +351,7 @@ async function refresh(opening) {
       link.textContent = "Open Google AI Mode";
       return status(link, true);
     }
-    if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(response?.batch);
+    if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(response?.batch, mode !== "preview");
     const result = response?.batch && !response.batch.running ? resultText(response.batch) + " " : "";
     status(result + "Deletion disabled. " + error.message, true);
   } finally {
@@ -368,6 +384,7 @@ async function start(kind) {
     displayScan(await monitor(batch));
   } catch (error) {
     update([]);
+    if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(null, !deleting);
     status(error.message, true);
   } finally {
     queue = [];
