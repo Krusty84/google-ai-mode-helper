@@ -1033,7 +1033,7 @@ test("A replacement menu still blocks deletion after the original menu closes", 
       menu.ownerDocument.body.append(menu.cloneNode(true));
     }, { once: true }));
   }});
-  assert.match(f.get("status").textContent, /Close the Google menu/);
+  assert.match(f.get("pageWarning").textContent, /Close the Google menu/);
   assert.equal(f.get("review").disabled, true);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
@@ -1334,7 +1334,7 @@ test("Only opening the popup can expand a sidebar without a history panel", asyn
 
 test("A missing history panel does not show the previous menu failure", async () => {
   const f = await popup({ stuckMenu: true, maskMenu: true });
-  assert.match(f.get("status").textContent, /Close the Google menu/);
+  assert.match(f.get("pageWarning").textContent, /Close the Google menu/);
   const reopened = await popup({}, f);
   assert.equal(reopened.get("pageWarning").textContent, historyWarning);
   assert.match(f.warnings.at(-1), /history panel/);
@@ -1363,7 +1363,7 @@ for (const [name, opts, detail] of [
 
 test("A menu that stays open keeps the recovery instructions", async () => {
   const f = await popup({ stuckMenu: true });
-  assert.match(f.get("status").textContent, /Close the Google menu/);
+  assert.match(f.get("pageWarning").textContent, /Close the Google menu/);
   assert.equal(f.get("review").disabled, true);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
 });
@@ -1504,9 +1504,11 @@ for (const [name, change] of [
   const f = fixture();
   change(f);
   const view = await popup({}, f);
-  assert.ok(view.get("status").classList.contains("warning"));
-  assert.notEqual(view.get("status").textContent, pageChanged);
-  assert.equal(view.get("pageWarning").textContent, "");
+  const notice = view.get(name === "open dialog" ? "pageWarning" : "status");
+  assert.ok(notice.classList.contains("warning"));
+  assert.ok(!notice.textContent.includes(pageChanged));
+  if (name === "open dialog") assert.match(notice.textContent, /Close the Google dialog/);
+  else assert.equal(view.get("pageWarning").textContent, "");
   assert.deepEqual(f.warnings, []);
   assert.equal(view.get("review").disabled, true);
   assert.deepEqual(f.log, []);
@@ -3691,4 +3693,126 @@ test("A temporary panel failure cannot clear an unverified menu warning", async 
   assert.equal(f.get("pageWarning").textContent, deletionWarning);
   assert.equal(f.get("review").disabled, true);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
+});
+
+for (const failed of ["a", "c"]) test("One successful preview clears the old batch warning after a failure on " + failed, async () => {
+  let broken = false;
+  const page = fixture({ onOpen({ node, menu }) {
+    if (broken && node.querySelector('[data-thread-id="' + failed + '"]')) {
+      menu.lastElementChild.removeAttribute("data-id");
+    }
+  } });
+  // Keep the failed chat first on reopen, even after a partial deletion.
+  page.list.children[1].remove();
+  const f = await popup({}, page);
+  f.selectAll();
+  f.get("review").click();
+  broken = true;
+  await f.get("confirm").onclick();
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
+  assert.equal(f.get("review").disabled, true);
+  const clicks = f.log.filter(e => e.startsWith("item:"));
+  assert.deepEqual(clicks, failed === "a" ? [] : ["item:a"]);
+
+  broken = false;
+  const reopened = await popup({}, f);
+  assert.deepEqual(f.log.slice(-2), ["menu:" + failed, "close:" + failed]);
+  for (const refresh of [false, true]) {
+    if (refresh) await reopened.get("refresh").onclick();
+    assert.equal(reopened.get("pageWarning").textContent, "");
+    assert.doesNotMatch(reopened.get("status").textContent, /check for extension updates/i);
+    if (failed === "c") assert.equal(reopened.get("status").textContent, "Removed 1 of 2.");
+    reopened.choose(0);
+    assert.equal(reopened.get("review").disabled, false);
+  }
+  assert.deepEqual(f.log.filter(e => e.startsWith("item:")), clicks);
+  if (failed === "c") {
+    f.list.insertAdjacentHTML("beforeend", row("a"));
+    await reopened.get("refresh").onclick();
+    assert.equal((await f.call("report")).batch.done, 0);
+    assert.doesNotMatch(reopened.get("status").textContent, /Removed 1/);
+  }
+});
+
+test("A new batch failure still blocks deletion after recovery", async () => {
+  const options = {};
+  const f = fixture(options);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = await popup({}, f);
+    current.choose(0);
+    assert.equal(current.get("review").disabled, false);
+    current.get("review").click();
+    options.label = "Delete all";
+    await current.get("confirm").onclick();
+    options.label = "Delete";
+    assert.equal(current.get("pageWarning").textContent, deletionWarning);
+    current.choose(0);
+    assert.equal(current.get("review").disabled, true);
+  }
+  assert.ok(!f.log.some(e => e.startsWith("item:")));
+});
+
+test("A different preview failure keeps the latest instructions until the menu passes", async () => {
+  const options = { label: "Delete all" };
+  const f = await popup(options);
+  assert.equal(f.get("pageWarning").textContent, deletionWarning);
+  options.label = "Delete";
+  options.stuckMenu = true;
+  const retry = await popup({}, f);
+  const notice = retry.get("pageWarning");
+  retry.choose(0);
+  assert.match(notice.textContent, /Close the Google menu/);
+  assert.ok(!notice.textContent.includes(pageChanged));
+  assert.equal(retry.get("review").disabled, true);
+  assert.equal(retry.get("export").disabled, false);
+  retry.get("filter").value = "missing";
+  retry.get("filter").oninput();
+  assert.match(notice.textContent, /Close the Google menu/);
+  options.stuckMenu = false;
+  f.document.getElementById("menu-a").remove();
+  await retry.get("refresh").onclick();
+  assert.match(notice.textContent, /Close the Google menu/);
+  const recovered = await popup({}, f);
+  recovered.choose(0);
+  assert.equal(recovered.get("pageWarning").textContent, "");
+  assert.equal(recovered.get("review").disabled, false);
+});
+
+test("A missing panel hides the previous Load all count on refresh and reopen", async () => {
+  const f = await popup();
+  await f.get("load").onclick();
+  assert.equal(f.get("status").textContent, "Chats available — 3.");
+  const panel = f.list.parentElement.parentElement;
+  panel.remove();
+  await f.get("refresh").onclick();
+  for (const view of [f, await popup({}, f)]) {
+    assert.equal(view.get("pageWarning").textContent, historyWarning);
+    assert.equal(view.get("status").textContent, "");
+    assert.equal(view.boxes().length, 0);
+    assert.equal(view.get("review").disabled, true);
+  }
+  f.document.body.append(panel);
+  f.list.lastElementChild.remove();
+  const recovered = await popup({}, f);
+  assert.equal(recovered.get("pageWarning").textContent, "");
+  assert.equal(recovered.get("status").textContent, "Chats available — 2.");
+});
+
+test("Refresh cannot replace a newer menu failure with an old partial deletion error", async () => {
+  const options = { onOpen({ node, menu }) {
+    if (node.querySelector('[data-thread-id="c"]')) menu.lastElementChild.removeAttribute("data-id");
+  } };
+  const f = await popup(options);
+  f.selectAll();
+  f.get("review").click();
+  await f.get("confirm").onclick();
+  assert.equal(f.get("status").textContent, "Removed 1 of 2.");
+  options.stuckMenu = true;
+  const retry = await popup({}, f);
+  assert.match(retry.get("pageWarning").textContent, /Close the Google menu/);
+  await retry.get("refresh").onclick();
+  assert.equal(retry.get("status").textContent, "Removed 1 of 2.");
+  assert.match(retry.get("pageWarning").textContent, /Close the Google menu/);
+  retry.choose(0);
+  assert.equal(retry.get("review").disabled, true);
 });

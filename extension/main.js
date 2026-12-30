@@ -18,6 +18,7 @@ let lastId;
 let mode = "select";
 let menuReady = false;
 let menuWarning = "";
+let batchBeforePreview = null;
 let queue = [];
 let stopping = false;
 let batchId = null;
@@ -150,14 +151,21 @@ async function request(op, data = {}) {
   return response;
 }
 
-function resultText(job) {
+function resultText(job, available) {
+  if (job.error === AIM_CONFIG.pageChanged) {
+    if (job.kind === "load") return "Could not load more chats.";
+    if (job.kind === "export") return "Could not export chats.";
+    return "Removed " + job.done + " of " + job.total + ".";
+  }
   if (job.kind === "export") {
     const count = job.error || (job.stopping ? "Stopped. " : "") +
       "Exported " + (job.done - job.skipped.length) + " of " + job.total + ".";
     return [count, ...job.skipped].join("\n");
   }
   if (job.kind === "load") {
-    return job.error || (job.stopping ? "Stopped. " : "") + "Chats available — " + job.done +
+    if (job.error) return job.error;
+    if (available === undefined) return "";
+    return (job.stopping ? "Stopped. " : "") + "Chats available — " + available +
       (job.limited ? ". Loading timed out. Click Load all again to continue." : ".");
   }
   if (!job.done && job.error) return job.error;
@@ -200,39 +208,33 @@ async function monitor(job) {
 
 // A list refresh cannot verify the menu. Keep this notice separate from
 // progress, filter changes and the results of other operations.
-function showPageWarning(job, historyMissing) {
+function showPageWarning(job, historyMissing, detail = AIM_CONFIG.pageChanged) {
   menuReady = false;
   if (historyMissing) {
     pageWarning.textContent = "Chat history is unavailable.\n" + AIM_CONFIG.pageChanged;
   } else {
-    menuWarning = "Chat deletion is disabled.\n" + AIM_CONFIG.pageChanged;
+    menuWarning = "Chat deletion is disabled.\n" + detail;
     pageWarning.textContent = menuWarning;
   }
-  if (job?.error === AIM_CONFIG.pageChanged) {
-    if (job.kind === "load") return status("Could not load more chats.", true);
-    if (job.kind === "export") return status("Could not export chats.", true);
-    return status(job.done ? "Removed " + job.done + " of " + job.total + "." : "", true);
-  }
-  status(job ? resultText(job) : "", !!(job?.error || job?.skipped?.length));
+  const result = job ? resultText(job, historyMissing ? undefined : rows.length) : "";
+  status(result, !!(job?.error || job?.skipped?.length));
 }
 
 function displayScan(response) {
+  const job = response.batch;
   activeId = response.activeId;
-  update(response.rows || [], response.batch?.kind === "load" && !response.batch.error);
-  if (response.error === AIM_CONFIG.pageChanged || response.batch?.error === AIM_CONFIG.pageChanged) {
-    return showPageWarning(response.batch, response.error === AIM_CONFIG.pageChanged);
+  update(response.rows || [], job?.kind === "load" && !job.error);
+  const historyMissing = response.error === AIM_CONFIG.pageChanged;
+  if (historyMissing || (job?.error === AIM_CONFIG.pageChanged && job.id !== batchBeforePreview)) {
+    return showPageWarning(job, historyMissing);
   }
   if (!response.error && response.rows) {
     const unchecked = rows.length && !menuReady && !menuWarning;
     pageWarning.textContent = unchecked ? "Deletion disabled. Reopen the popup to check the page." : menuWarning;
   }
-  if (response.batch?.kind === "export") {
-    const job = response.batch;
-    status(resultText(job) + (response.error ? " " + response.error : ""),
-      !!(job.error || job.skipped.length || response.error));
-  } else if (response.batch) {
-    const job = response.batch;
-    status(resultText(job) + (response.error ? " " + response.error : ""), !!(job.error || response.error));
+  if (job) {
+    const result = resultText(job, response.rows?.length);
+    status([result, response.error].filter(Boolean).join(" "), !!(job.error || job.skipped?.length || response.error));
   } else if (!rows.length) {
     status("No chats found in the Google AI Mode history panel.", true);
   } else {
@@ -339,7 +341,12 @@ async function refresh(opening) {
     filter.value = "";
     updateStar();
     selected.clear();
-    if (opening && response.rows?.length) await checkMenu(response.rows[0]);
+    if (opening && response.rows?.length) {
+      // The tab keeps the batch to detect chats that reappear. Its error
+      // must not override a newer menu result on this or later scans.
+      batchBeforePreview = response.batch?.id ?? null;
+      await checkMenu(response.rows[0]);
+    }
     displayScan(response);
   } catch (error) {
     update(response?.rows || []);
@@ -351,9 +358,11 @@ async function refresh(opening) {
       link.textContent = "Open Google AI Mode";
       return status(link, true);
     }
-    if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(response?.batch, mode !== "preview");
-    const result = response?.batch && !response.batch.running ? resultText(response.batch) + " " : "";
-    status(result + "Deletion disabled. " + error.message, true);
+    if (mode === "preview") return showPageWarning(response.batch, false, error.message);
+    if (error.message === AIM_CONFIG.pageChanged) return showPageWarning(response?.batch, true);
+    const job = response?.batch;
+    const result = job && !job.running ? resultText(job, response.rows?.length) : "";
+    status((result ? result + " " : "") + "Deletion disabled. " + error.message, true);
   } finally {
     finishMonitoring();
   }
