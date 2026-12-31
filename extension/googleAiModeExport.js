@@ -131,14 +131,22 @@
 
   function* messages(root) {
     const selector = [c.prompt, c.answer, c.sources].join(", ");
-    for (const node of root.querySelectorAll(selector)) {
-      if (node.closest(c.panel) || node.parentElement.closest(selector)) continue;
+    const nodes = [...root.querySelectorAll(selector + ", " + c.turn + " " + c.promptSpan)]
+      .filter(node => !node.closest(c.panel) && !node.parentElement.closest(selector) &&
+        (node.matches(c.sources) || shown(node)));
+    // A single turn root can contain several question/answer pairs. Headings
+    // inside answers are not prompts and must not suppress the span fallback.
+    const labelled = new Set(nodes.filter(node => node.matches(c.prompt)).map(node => node.closest(c.turn)));
+    for (const node of nodes) {
       if (node.matches(c.sources)) yield { node };
-      else if (!shown(node)) continue;
       else if (node.matches(c.prompt)) {
         const prompt = node.querySelector(c.promptText) || node;
         yield { node, question: clean(children(prompt)) };
-      } else yield { node, answer: clean(children(node)) };
+      } else if (node.matches(c.answer)) yield { node, answer: clean(children(node)) };
+      else if (!labelled.has(node.closest(c.turn)) && !node.closest(c.skip) &&
+          !node.parentElement.closest(c.promptSpan) && !node.querySelector(selector)) {
+        yield { node, question: clean(children(node)), fallback: true };
+      }
     }
   }
 
@@ -166,12 +174,14 @@
   function read(root, title, stale) {
     const turns = [];
     let turn;
-    for (const { node, question, answer } of messages(root)) {
+    for (const { node, question, answer, fallback } of messages(root)) {
       if (question !== undefined) {
-        turn = { root: node.closest(c.turn), question, answer: [], sources: new Map() };
+        turn = { root: node.closest(c.turn), question, fallback, answer: [], sources: new Map() };
         turns.push(turn);
       } else if (answer !== undefined) {
         if (!turn || turn.root !== node.closest(c.turn)) return;
+        // A second answer may belong to a question whose marker is missing.
+        if (turn.fallback && turn.answer.length) return;
         if (stale?.(node, turn.question, answer)) return;
         if (answer) turn.answer.push(answer);
         for (const source of node.querySelectorAll(c.sources)) references(source, turn.sources);

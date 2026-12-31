@@ -49,6 +49,7 @@ globalThis.AIM_CONFIG = {
   turn: '[data-xid="aim-mars-turn-root"]',
   prompt: '[data-message-author-role="user"], :is([data-xid="aim-mars-turn-root"], [data-session-thread-id]) [role="heading"]',
   promptText: '[role="heading"]',
+  promptSpan: 'span[jsname="eFVkfb"]',
   answer: '[data-xid="VpUvz"], [jsname="KFl8ub"], [data-message-author-role="assistant"], [data-xid="aim-mars-turn-root"] [data-streaming-container]',
   sources: '[data-xid="aim-aside-initial-corroboration-container"], [data-citation]',
   citation: '[data-icl-uuid]',

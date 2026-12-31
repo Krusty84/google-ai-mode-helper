@@ -863,6 +863,62 @@ test("Export reads citation records from the matching turn outside the answer", 
   assert.match(md, /One.*https:\/\/example.org\/a.*Two/s);
 });
 
+const spanQuestion = text => '<span jsname="eFVkfb"><span jsname="example">' + text + '</span></span>';
+const markedAnswer = text => '<div data-xid="VpUvz" jsname="KFl8ub">' + text +
+  '<span role="heading">Details</span><span role="heading">Notes</span><span role="heading">End</span></div>';
+
+test("Export pairs unlabelled prompt spans and answers within one turn root", async () => {
+  const page = exportFixture();
+  page.list.querySelector("a").click();
+  page.main.innerHTML = '<div data-xid="aim-mars-turn-root">' +
+    '<div><div>' + spanQuestion("First question") + '</div></div>' + markedAnswer("First answer") +
+    spanQuestion("Follow up") + markedAnswer("Second answer") + '</div>';
+  const f = await popup({}, page);
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  const md = await f.downloads[0].blob.text();
+  assert.deepEqual(md.split("\n").filter(line => /^## /.test(line)), ["## User", "## Google AI", "## User", "## Google AI"]);
+  assert.match(md, /First question.*First answer.*### Details.*Follow up.*Second answer.*### End/s);
+  assert.deepEqual(f.log, ["open:a", "menu:a", "close:a"]);
+});
+
+test("Export ignores matching spans in controls, sources and hidden content and prefers existing prompts", async () => {
+  const opts = { open(main, id) {
+    const question = id === "a" ? spanQuestion("Question a") :
+      '<div data-message-author-role="user">Question c</div>' + spanQuestion("Unrelated");
+    main.innerHTML = '<div data-xid="aim-mars-turn-root">' +
+      '<button>' + spanQuestion("Control") + '</button>' +
+      '<div hidden>' + spanQuestion("Hidden") + '</div>' +
+      '<div data-citation>' + spanQuestion("Citation") + '</div>' +
+      question + markedAnswer("Answer " + id + spanQuestion(" body")) + '</div>';
+  } };
+  const f = await popup(opts, exportFixture(opts));
+  f.selectAll();
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  const zip = await JSZip.loadAsync(await f.downloads[0].blob.arrayBuffer());
+  assert.equal(Object.keys(zip.files).length, 2);
+  for (const [i, file] of Object.values(zip.files).entries()) {
+    const md = await file.async("string");
+    const id = i ? "c" : "a";
+    assert.ok(md.includes("## User\n\nQuestion " + id + "\n\n## Google AI\n\nAnswer " + id + " body"));
+    assert.doesNotMatch(md, /Control|Hidden|Citation|Unrelated/);
+  }
+});
+
+test("Export does not guess missing or ambiguous questions from prompt spans", async () => {
+  const page = exportFixture();
+  vm.runInContext(file("googleAiModeExport.js"), page.context);
+  const q = spanQuestion("Question"), a = markedAnswer("Answer");
+  for (const html of [q + q + a, q + a + a, a + q, q + a + q, a, '<button>' + q + '</button>' + a]) {
+    page.main.innerHTML = '<div data-xid="aim-mars-turn-root">' + html + '</div>';
+    assert.equal(page.context.AIM_EXPORT.read(page.main, "Test"), undefined);
+  }
+  page.main.innerHTML = q + a;
+  assert.equal(page.context.AIM_EXPORT.read(page.main, "Test"), undefined);
+});
+
 test("Export recognizes a session heading and a marked answer without CSS classes", async () => {
   const f = await popup({}, exportFixture());
   f.main.innerHTML = '<div data-session-thread-id="a"><div><span role="heading">Question</span></div>' +
