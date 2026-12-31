@@ -867,6 +867,80 @@ const spanQuestion = text => '<span jsname="eFVkfb"><span jsname="example">' + t
 const markedAnswer = text => '<div data-xid="VpUvz" jsname="KFl8ub">' + text +
   '<span role="heading">Details</span><span role="heading">Notes</span><span role="heading">End</span></div>';
 
+test("Export removes status and feedback UI without filtering answer words or URLs", async () => {
+  const page = exportFixture();
+  page.main.innerHTML = turn("a", '<p aria-live="polite">Скопировано в буфер обмена</p>' +
+    '<a href="https://policies.google.com/privacy">Privacy</a>' +
+    '<button>Copy</button><div role="status">Скопировано в буфер обмена<span>Copy failed</span></div>' +
+    '<span role="tooltip">コピー</span><div role="alert">Fehler</div>' +
+    '<div role="dialog">Спасибо, что сообщили нам.<a href="https://policies.google.com/privacy">Policy</a>' +
+    '<span data-citation><a href="https://example.org/ui">Terms</a></span>' +
+    '<button data-icl-uuid="ui">Feedback</button></div>' +
+    '<!--TgQPHd|||[["ui","https://example.org/feedback"]]-->' +
+    '<span data-citation><a href="https://example.org/doc">Doc<span role="tooltip">Info</span></a></span>');
+  const f = await popup({}, page);
+  f.choose(0);
+  await f.get("export").onclick();
+  assert.equal(f.downloads.length, 1, f.get("status").textContent);
+  const md = await f.downloads[0].blob.text();
+  assert.equal(md.split("## Google AI\n\n")[1], [
+    "Скопировано в буфер обмена", "[Privacy](https://policies.google.com/privacy)",
+    "### Sources", "- [Doc](https://example.org/doc)\n"
+  ].join("\n\n"));
+});
+
+test("Export skips hidden feedback ancestors and copy announcements but keeps visible regions", () => {
+  const { main, context } = exportFixture();
+  context.getComputedStyle = node => ({
+    display: node.classList.contains("off") ? "none" : node.style.display || "block", visibility: "visible"
+  });
+  vm.runInContext(file("googleAiModeExport.js"), context);
+  main.innerHTML = '<div data-xid="aim-mars-turn-root">' + spanQuestion("Question") +
+    '<div data-xid="VpUvz" jsname="KFl8ub"><div style="display:contents">' +
+    '<div role="region">Answer</div><div role="status" aria-live="polite">' +
+    '<span class="off">Copied</span><span class="off">Copy failed</span></div>' +
+    '<div class="off"><div role="region" class="off"><div class="off"><div><div>Feedback</div></div>' +
+    '<div><div class="off"><div><span>Shared content</span></div></div></div></div></div></div>' +
+    '<div class="off"><div class="off"><div>Thanks</div><div style="display:flex"><div>' +
+    '<a href="https://policies.google.com/terms">Terms</a></div></div></div></div></div></div>' +
+    '<aside data-xid="aim-aside-initial-corroboration-container" class="off">' +
+    '<a href="https://example.org/ref">Ref</a></aside></div>';
+  const expected = "# Test\n\n## User\n\nQuestion\n\n## Google AI\n\nAnswer\n\n### Sources\n\n- [Ref](https://example.org/ref)\n";
+  assert.equal(context.AIM_EXPORT.read(main, "Test"), expected);
+  main.querySelector('[role="status"] span').classList.remove("off");
+  assert.equal(context.AIM_EXPORT.read(main, "Test"), expected);
+});
+
+test("Export checks styles on the original elements including code, lists, tables and sources", () => {
+  const { main, context } = exportFixture();
+  context.getComputedStyle = node => ({
+    display: node.style.display || "block", visibility: node.style.visibility || "visible", opacity: node.style.opacity
+  });
+  vm.runInContext(file("googleAiModeExport.js"), context);
+  main.innerHTML = turn("a", '<div style="display:contents">Keep<span style="display:none">UI</span></div>' +
+    '<div style="opacity:0"><a href="https://example.org/ui">UI</a></div>' +
+    '<pre><code class="language-js">a<br>  b<span style="visibility:hidden">UI</span><button>UI</button></code></pre>' +
+    '<ul><li style="display:none">UI</li><li>Item</li></ul>' +
+    '<table><tbody hidden><tr><td>UI</td></tr></tbody><tbody><tr><td>Cell</td><td hidden>UI</td></tr></tbody></table>' +
+    '<div style="display:none"><span data-citation><a href="https://example.org/ui">UI</a></span></div>');
+  const before = main.innerHTML;
+  const md = context.AIM_EXPORT.read(main, "Test");
+  assert.match(md, /Keep.*```js\na\n  b\n```.*- Item.*\| Cell \|/s);
+  assert.doesNotMatch(md, /UI|example\.org|Sources/);
+  assert.equal(main.innerHTML, before);
+});
+
+test("Export ignores a feedback heading when looking for span questions in a shared turn", () => {
+  const { main, context } = exportFixture();
+  vm.runInContext(file("googleAiModeExport.js"), context);
+  main.innerHTML = '<div data-xid="aim-mars-turn-root">' + spanQuestion("First") + markedAnswer("One") +
+    '<div role="dialog"><span role="heading">Feedback</span></div>' +
+    spanQuestion("Second") + markedAnswer("Two") + '</div>';
+  const md = context.AIM_EXPORT.read(main, "Test");
+  assert.match(md, /First.*One.*Second.*Two/s);
+  assert.doesNotMatch(md, /Feedback/);
+});
+
 test("Export pairs unlabelled prompt spans and answers within one turn root", async () => {
   const page = exportFixture();
   page.list.querySelector("a").click();

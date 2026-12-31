@@ -54,7 +54,8 @@ globalThis.AIM_CONFIG = {
   sources: '[data-xid="aim-aside-initial-corroboration-container"], [data-citation]',
   citation: '[data-icl-uuid]',
   link: 'a[href]',
-  skip: 'button, [role="button"], nav, form, input, textarea, select, svg, script, style, noscript, iframe, template, [role="menu"], [role="toolbar"]',
+  skip: 'button, [role="button"], input, textarea, select, svg, script, style, noscript, iframe, template',
+  exportUI: 'nav, form, dialog, [role="menu"], [role="toolbar"], [role="tooltip"], [role="status"], [role="alert"]',
   pending: '[aria-busy="true"], [role="progressbar"], [data-streaming="true"], [data-complete="false"]',
   // List presentation and export only.
   title: '[data-thread-title], [role="heading"]',

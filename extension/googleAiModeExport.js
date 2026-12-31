@@ -6,7 +6,8 @@
 (() => {
   "use strict";
   const c = AIM_CONFIG;
-  const skip = [c.skip, c.hidden, c.sources].join(", ");
+  const ui = [c.exportUI, c.dialog].join(", ");
+  const skip = [c.skip, ui, c.sources].join(", ");
   const escape = text => text.replace(/([\\`*_[\]<>~])/g, "\\$1");
   // Collapse gaps between Markdown blocks without changing whitespace inside code.
   const clean = text => text.trim().replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1$|[ \t]+\n|\n{3,}/gm,
@@ -28,9 +29,32 @@
       url.replaceAll("(", "%28").replaceAll(")", "%29") + ")";
   }
 
+  // Check the live DOM. A selector lookup can jump past a hidden wrapper,
+  // and a detached clone loses the styles that hide notifications.
+  function excluded(node, stop = node.parentElement, { source = false } = {}) {
+    for (let el = node; el && el !== stop; el = el.parentElement) {
+      if (el.matches(source ? ui : skip)) return true;
+      // Keep citation buttons and links in a collapsed source panel, but
+      // still check the surrounding answer for hidden feedback containers.
+      if (source && el.matches(c.sources)) continue;
+      if (el.matches(c.hidden)) return true;
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" ||
+          style.contentVisibility === "hidden" || style.opacity === "0") return true;
+    }
+    return false;
+  }
+
+  function plainText(node) {
+    if (node.nodeType === 3) return node.nodeValue;
+    if (node.nodeType !== 1 || excluded(node)) return "";
+    return node.localName === "br" ? "\n" : [...node.childNodes].map(plainText).join("");
+  }
+
   function table(node) {
-    const rows = [...node.querySelectorAll("tr")].filter(row => row.closest("table") === node)
-      .map(row => [...row.children].map(cell => clean(children(cell)).replace(/\n+/g, "<br>").replaceAll("|", "\\|")));
+    const rows = [...node.querySelectorAll("tr")].filter(row => row.closest("table") === node && !excluded(row, node))
+      .map(row => [...row.children].filter(cell => !excluded(cell))
+        .map(cell => clean(children(cell)).replace(/\n+/g, "<br>").replaceAll("|", "\\|")));
     const width = Math.max(0, ...rows.map(row => row.length));
     if (!width) return "";
     rows.splice(1, 0, Array(width).fill("---"));
@@ -46,15 +70,14 @@
 
   function markdown(node) {
     if (node.nodeType === 3) return escape(node.nodeValue.replace(/\s+/g, " "));
-    if (node.nodeType !== 1 || node.matches(skip)) return "";
+    if (node.nodeType !== 1 || excluded(node)) return "";
     const tag = node.localName;
     if (tag === "br") return "\n";
     if (tag === "table") return table(node);
     if (tag === "pre" || tag === "code") {
-      const code = (node.querySelector("code") || node).cloneNode(true);
-      code.querySelectorAll(skip).forEach(el => el.remove());
-      code.querySelectorAll("br").forEach(el => el.replaceWith("\n"));
-      const text = code.textContent;
+      const code = [...node.querySelectorAll("code")].find(el => !excluded(el, node)) || node;
+      const text = plainText(code);
+      if (!text) return "";
       const fence = "`".repeat(Math.max(tag === "pre" ? 3 : 1, ...(text.match(/`+/g) || []).map(s => s.length + 1)));
       if (tag === "code") return fence + (/^`|`$/.test(text) ? " " + text + " " : text) + fence;
       const lang = code.className.match(/\blanguage-([\w+#-]+)/)?.[1] || "";
@@ -62,7 +85,7 @@
     }
     if (tag === "ul" || tag === "ol") {
       let n = Number(node.getAttribute("start") || 1);
-      return "\n" + [...node.children].filter(li => li.matches("li") && !li.matches(skip)).map(li => {
+      return "\n" + [...node.children].filter(li => li.matches("li") && !excluded(li)).map(li => {
         const prefix = tag === "ol" ? n++ + ". " : "- ";
         return prefix + clean(children(li)).replace(/\n/g, "\n" + " ".repeat(prefix.length));
       }).join("\n") + "\n\n";
@@ -84,17 +107,21 @@
     return text;
   }
 
-  function references(node, sources) {
+  function references(node, sources, root) {
     const anchors = node.matches(c.link) ? [node] : node.querySelectorAll(c.link);
     for (const a of anchors) {
+      if (excluded(a, root, { source: true })) continue;
       const url = urlOf(a.getAttribute("href"));
-      if (url && !sources.has(url)) sources.set(url, escape((a.getAttribute("aria-label") || a.textContent).trim().replace(/\s+/g, " ")));
+      if (!url || sources.has(url)) continue;
+      const label = a.getAttribute("aria-label") || [...a.childNodes].map(plainText).join("");
+      sources.set(url, escape(label.trim().replace(/\s+/g, " ")));
     }
   }
 
   // Google can store the destinations of citation buttons in data comments.
   function citations(node, sources) {
-    const ids = new Set([...node.querySelectorAll(c.citation)].map(el => el.getAttribute(c.attributes.citation)));
+    const ids = new Set([...node.querySelectorAll(c.citation)].filter(el => !excluded(el, node, { source: true }))
+      .map(el => el.getAttribute(c.attributes.citation)));
     if (!ids.size) return;
     function collect(value, matched = false) {
       if (typeof value === "string" && matched && /^https?:\/\//.test(value)) {
@@ -133,17 +160,17 @@
     const selector = [c.prompt, c.answer, c.sources].join(", ");
     const nodes = [...root.querySelectorAll(selector + ", " + c.turn + " " + c.promptSpan)]
       .filter(node => !node.closest(c.panel) && !node.parentElement.closest(selector) &&
-        (node.matches(c.sources) || shown(node)));
+        (node.matches(c.sources) || (shown(node) && !excluded(node, node.closest(c.turn) || root))));
     // A single turn root can contain several question/answer pairs. Headings
     // inside answers are not prompts and must not suppress the span fallback.
     const labelled = new Set(nodes.filter(node => node.matches(c.prompt)).map(node => node.closest(c.turn)));
     for (const node of nodes) {
       if (node.matches(c.sources)) yield { node };
       else if (node.matches(c.prompt)) {
-        const prompt = node.querySelector(c.promptText) || node;
+        const prompt = [...node.querySelectorAll(c.promptText)].find(el => !excluded(el, node)) || node;
         yield { node, question: clean(children(prompt)) };
       } else if (node.matches(c.answer)) yield { node, answer: clean(children(node)) };
-      else if (!labelled.has(node.closest(c.turn)) && !node.closest(c.skip) &&
+      else if (!labelled.has(node.closest(c.turn)) &&
           !node.parentElement.closest(c.promptSpan) && !node.querySelector(selector)) {
         yield { node, question: clean(children(node)), fallback: true };
       }
@@ -184,9 +211,9 @@
         if (turn.fallback && turn.answer.length) return;
         if (stale?.(node, turn.question, answer)) return;
         if (answer) turn.answer.push(answer);
-        for (const source of node.querySelectorAll(c.sources)) references(source, turn.sources);
+        for (const source of node.querySelectorAll(c.sources)) references(source, turn.sources, node);
         citations(node, turn.sources);
-      } else if (turn) references(node, turn.sources);
+      } else if (turn) references(node, turn.sources, root);
     }
     if (!turns.length || turns.some(t => !t.question || !t.answer.length)) return;
     const parts = ["# " + escape(title.replace(/\s+/g, " "))];
