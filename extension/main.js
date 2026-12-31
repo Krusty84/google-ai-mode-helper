@@ -198,7 +198,7 @@ async function monitor(job) {
     const count = job.kind === "load" ? "Chats loaded — " + job.done :
       job.done === job.total ? "Preparing download" : "Chat " + (job.done + 1) + " of " + job.total;
     status(stopping || job.stopping ? "Stopping after the current operation…" :
-      count + ". You can close the popup.");
+      count + ". !Please don't close this pop-up window!");
     await new Promise(resolve => setTimeout(resolve, AIM_CONFIG.ms.progress));
     job = (await request("report")).batch;
     if (!job || job.id !== batchId) throw new Error("The queue changed. Refresh the list.");

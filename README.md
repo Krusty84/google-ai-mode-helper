@@ -80,8 +80,7 @@ The extension can skip a chat if it cannot identify the messages or if two chats
 
 1. Select **Delete**. Check the full list, including pinned and hidden chats. The extension deletes the open chat last if it can identify it.
 2. Select **Back** to change the selection. Select **Delete permanently** to delete every listed chat. **You cannot undo deletion.**
-3. Leave the Google tab open. Closing the popup does not stop deletion. To stop after the current chat, select **Stop**.
-4. Select **Refresh list** to check the history after deletion.
+3. Select **Refresh list** to check the history after deletion.
 
 A click, tap, mouse wheel movement, or key press on the Google page stops further automatic clicks.
 The page still receives your input. A deletion already in progress can finish.
