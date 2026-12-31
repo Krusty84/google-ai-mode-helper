@@ -1968,7 +1968,7 @@ test("Reopening the popup restores the loading indicator until the load stops", 
   await f.call("load");
   const { get, opened } = await popup({ observe: true }, f);
   await wait(0);
-  assert.match(get("status").textContent, /Chats loaded — 3/);
+  assert.match(get("status").textContent, /Chats loaded: 3/);
   assert.ok(get("status").classList.contains("loading"));
   await get("stop").onclick();
   await opened;

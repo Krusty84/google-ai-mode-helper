@@ -195,7 +195,7 @@ async function monitor(job) {
     $("progress").max = job.total || 1;
     $("progress").value = job.done;
     $("stop").disabled = stopping || job.stopping;
-    const count = job.kind === "load" ? "Chats loaded — " + job.done :
+    const count = job.kind === "load" ? "Chats loaded: " + job.done :
       job.done === job.total ? "Preparing download" : "Chat " + (job.done + 1) + " of " + job.total;
     status(stopping || job.stopping ? "Stopping after the current operation…" :
       count + ". !Please don't close this pop-up window!");
