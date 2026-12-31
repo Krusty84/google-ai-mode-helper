@@ -165,7 +165,7 @@ function resultText(job, available) {
   if (job.kind === "load") {
     if (job.error) return job.error;
     if (available === undefined) return "";
-    return (job.stopping ? "Stopped. " : "") + "Chats available — " + available +
+    return (job.stopping ? "Stopped. " : "") + "Chats available: " + available +
       (job.limited ? ". Loading timed out. Click Load all again to continue." : ".");
   }
   if (!job.done && job.error) return job.error;
@@ -441,7 +441,7 @@ $("review").onclick = () => {
   if (activeId) queue.sort((a, b) => (a.id === activeId) - (b.id === activeId));
   mode = "review";
   const pins = queue.filter(t => t.pinned).length;
-  status((pins ? "Pinned chats selected — " + pins + ". " : "") +
+  status((pins ? "Pinned chats selected: " + pins + ". " : "") +
     "You cannot undo deletion. Once you confirm, deletion continues even if you close the popup.", true);
   render();
   $("list").scrollTop = 0;

@@ -554,7 +554,7 @@
       trigger.click();
       let item = await wait(locate, c.ms.menu, () => {
         if (pendingOwner) stopMenu("Could not verify the menu owner. Press Esc to close the menu.");
-        return openedMenu ? "Could not identify the delete command. New items — " + items.length + ". " + diagnostics(items)
+        return openedMenu ? "Could not identify the delete command. New items: " + items.length + ". " + diagnostics(items)
           : "Google did not open a menu after the click on ⋮.";
       }, mismatch);
       const signature = el => [el.tagName, el.getAttribute("role"), el.getAttribute("href"), actionText(el)];
@@ -1176,7 +1176,7 @@
         files.push({ name, text });
       } catch (error) {
         if (job.invalidated || !isAimURL(location.href)) fail(changed);
-        job.skipped.push("#" + number + " — " + errorText(error));
+        job.skipped.push("#" + number + ": " + errorText(error));
       }
       job.done++;
     }

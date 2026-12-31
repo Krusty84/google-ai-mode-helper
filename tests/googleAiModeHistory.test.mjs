@@ -1070,7 +1070,7 @@ test("Export reports separate row, identity and markup failures without chat dat
   const status = f.get("status").textContent;
   assert.match(status, /#1.*not in the history/i);
   assert.match(status, /#2.*ID mismatch/i);
-  assert.ok(status.includes("#3 — " + pageChanged));
+  assert.ok(status.includes("#3: " + pageChanged));
   assert.doesNotMatch(status, /No answer found|Turns|prompts/);
   assert.match(f.warnings.at(-1), /No answer found/);
   assert.doesNotMatch(f.warnings.join(" "), /Private|different|Question|Одинаковое|google.com/);
@@ -1660,7 +1660,7 @@ test("общий выбор, отмена подтверждения, ручно
   assert.deepEqual(log, ["menu:a", "close:a"]);
   choose(1);
   get("review").click();
-  assert.match(get("status").textContent, /Pinned chats selected — 1/);
+  assert.match(get("status").textContent, /Pinned chats selected: 1/);
   assert.match(get("status").textContent, /You cannot undo deletion/);
   assert.equal(get("confirm").textContent, "Delete permanently (3)");
   await get("confirm").onclick();
@@ -2403,7 +2403,7 @@ test("диагностика пяти команд не содержит наз�
   const f = fixture({onOpen: info => fiveActions(info, {label:"Удалить секрет https://example.com/123", text: "Delete all"})});
   const result = await f.call("preview", (await f.call("scan")).rows[0]);
   assert.equal(result.error, pageChanged);
-  assert.match(f.warnings[0], /New items — 5/);
+  assert.match(f.warnings[0], /New items: 5/);
   assert.match(f.warnings[0], /deleteButton.*blocked/);
   assert.doesNotMatch(JSON.stringify([result, f.warnings]), /секрет|example.com|Одинаковое название|thread-id/);
   assert.deepEqual(f.log, ["menu:a", "close:a"]);
@@ -2824,7 +2824,7 @@ test("подгрузка истории продолжается при блок
   assert.deepEqual(f.log, []);
   f.document.hidden = false;
   const reopened = await popup({}, f);
-  assert.match(reopened.get("status").textContent, /Chats available — 4/);
+  assert.match(reopened.get("status").textContent, /Chats available: 4/);
   assert.equal(reopened.get("review").disabled, true);
 });
 
@@ -2858,7 +2858,7 @@ test("A rejected five-item menu releases the panel before the popup scans again"
   f.get("review").click();
   await f.get("confirm").onclick();
   assert.equal((await f.call("report")).batch.done, 1);
-  assert.match(f.warnings[0], /New items — 5.*deleteButton, blocked/);
+  assert.match(f.warnings[0], /New items: 5.*deleteButton, blocked/);
   assert.equal(f.warnings.length, 1, f.warnings.join("\n"));
   assert.equal(f.boxes().length, 2);
   assert.deepEqual(f.log, ["menu:a", "close:a", "menu:a", "item:a", "confirm:a", "menu:c", "close:c"]);
@@ -3911,7 +3911,7 @@ test("A different preview failure keeps the latest instructions until the menu p
 test("A missing panel hides the previous Load all count on refresh and reopen", async () => {
   const f = await popup();
   await f.get("load").onclick();
-  assert.equal(f.get("status").textContent, "Chats available — 3.");
+  assert.equal(f.get("status").textContent, "Chats available: 3.");
   const panel = f.list.parentElement.parentElement;
   panel.remove();
   await f.get("refresh").onclick();
@@ -3925,7 +3925,7 @@ test("A missing panel hides the previous Load all count on refresh and reopen", 
   f.list.lastElementChild.remove();
   const recovered = await popup({}, f);
   assert.equal(recovered.get("pageWarning").textContent, "");
-  assert.equal(recovered.get("status").textContent, "Chats available — 2.");
+  assert.equal(recovered.get("status").textContent, "Chats available: 2.");
 });
 
 test("Refresh cannot replace a newer menu failure with an old partial deletion error", async () => {
